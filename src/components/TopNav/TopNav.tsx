@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import logo from '@/assets/logo.png';
 import { cn } from '@/lib/utils';
 import { Avatar, Icon } from '@/ui';
 import type { IconName } from '@/ui';
@@ -50,11 +51,9 @@ export function TopNav() {
   return (
     <header className="sticky top-0 z-20 flex h-[58px] flex-none items-center gap-1 border-b bg-card px-5">
       {/* Brand */}
-      <div className="flex items-center gap-2.5 pr-4">
-        <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
-          <Icon name="pin" size={16} />
-        </span>
-        <span className="font-display text-[15px] font-bold tracking-tight text-foreground">Innovo Xpress</span>
+      <div className="flex items-center pr-4">
+        {/* The wordmark is 385x72; 28px tall keeps it crisp inside the 58px bar. */}
+        <img src={logo} alt="Innovo Xpress" className="h-7 w-auto select-none" draggable={false} />
       </div>
 
       {/* Primary nav */}

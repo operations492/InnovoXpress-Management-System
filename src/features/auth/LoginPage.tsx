@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Button, Icon, Input } from '@/ui';
+import logo from '@/assets/logo.png';
+import { Button, Input } from '@/ui';
 import type { SignInResult } from '@/state/AuthProvider';
 
 /**
@@ -40,11 +41,9 @@ export function LoginPage({
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-[380px]">
         <div className="mb-6 text-center">
-          <div className="mb-3 inline-flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Icon name="package" size={22} />
-          </div>
-          <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
-            Innovo Xpress
+          {/* The logo IS the heading: it already spells the company name. */}
+          <h1 className="flex justify-center">
+            <img src={logo} alt="Innovo Xpress" className="h-10 w-auto select-none" draggable={false} />
           </h1>
           <p className="mt-1 text-[13px] text-muted-foreground">Dispatcher console</p>
         </div>
