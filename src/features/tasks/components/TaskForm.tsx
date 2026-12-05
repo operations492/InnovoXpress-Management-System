@@ -1,16 +1,19 @@
 /**
  * Shared create/edit form. RHF-controlled — NO document.querySelector.
  *
- * Laid out as a **single column of grouped `Card` sections**, so it reads the
- * same way the task *detail* view does — same primitive, same grouping
- * vocabulary — and fits a normal-width popup rather than a full-bleed panel.
- * Sender and Receiver are stacked with an identical field order, so the two legs
- * of a job mirror each other top to bottom.
+ * Grouped `Card` sections, laid out by the width of the **form itself**, not
+ * the screen. The root is a CSS container (`@container`) and the multi-column
+ * rows use container variants (`@4xl:` = the form is at least 56rem wide):
  *
- * Every row inside a card is a plain `grid-cols-2` with **no `md:` variant on
- * purpose**: Tailwind breakpoints track the viewport, not the container, so a
- * `md:grid-cols-4` row would still fire inside a 700px dialog on a wide screen
- * and cram four controls into half the space they need.
+ *  - in the wide New consignment popup: Shipment across the top with its fields
+ *    in one row, Sender and Receiver side by side, the four schedule windows in
+ *    one row, then Items;
+ *  - in a narrower popup (the 700px Edit window): one column, exactly as before.
+ *
+ * Viewport breakpoints (`md:`) are deliberately NOT used: they track the
+ * screen, so a `md:grid-cols-4` row would still fire inside a 700px dialog on a
+ * wide monitor and cram four controls into half the space they need. Sender and
+ * Receiver keep an identical field order, so the two legs mirror each other.
  *
  * **City, province and postal code are deliberately NOT here.** They live only
  * inside the address picker, next to the map. Having them in both places meant
@@ -176,11 +179,11 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex flex-col gap-4">
       {/* -------- Shipment -------- */}
       <Card title="Shipment">
         <Stack>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-5">
             <Field label="Type">
               <Select options={TYPE_OPTIONS} {...text('taskType')} />
             </Field>
@@ -224,9 +227,11 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
           </div>
 
           {/*
-            Full width, not in the two-column grid: the rows carry a name, a
-            price and a badge, and half a dialog is not enough for all three.
+            Services and operator notes share a row only when the form is wide:
+            the service rows carry a name, a price and a badge, and half of a
+            700px dialog is not enough for all three, but half of the wide one is.
           */}
+          <div className="grid gap-2.5 @4xl:grid-cols-2 @4xl:items-start">
           <ClientServicesField
             clientId={pickedClientId}
             value={v.additionalServices}
@@ -248,9 +253,12 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
           <Field label="Operator notes">
             <Textarea placeholder="Internal notes for the operations team" {...text('description')} />
           </Field>
+          </div>
         </Stack>
       </Card>
 
+      {/* Sender and Receiver side by side when the form is wide. */}
+      <div className="grid gap-4 @4xl:grid-cols-2">
       {/* -------- Sender / pickup -------- */}
       <Card title={<LegTitle label="Sender · pickup" />}>
         <Stack>
@@ -349,6 +357,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
           </Field>
         </Stack>
       </Card>
+      </div>
 
       {/* -------- Schedule -------- */}
       {/*
@@ -366,7 +375,8 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
             constraints, and an operator reads them as one block — pickup opens,
             pickup closes, delivery opens, delivery closes.
           */}
-          <Two>
+          {/* Two by two in a narrow form; all four in one row when wide. */}
+          <div className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-4">
             <DateTimeField
               label="Pickup after"
               value={String(v.pickupAfter ?? '')}
@@ -378,8 +388,6 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               value={String(v.pickupBefore ?? '')}
               onChange={(next) => setValue('pickupBefore', next, { shouldDirty: true })}
             />
-          </Two>
-          <Two>
             <DateTimeField
               label="Deliver after"
               value={String(v.deliverAfter ?? '')}
@@ -391,7 +399,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               value={String(v.deliverBefore ?? '')}
               onChange={(next) => setValue('deliverBefore', next, { shouldDirty: true })}
             />
-          </Two>
+          </div>
         </Stack>
       </Card>
 

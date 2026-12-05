@@ -172,6 +172,14 @@ export function InvoicePricePanel({
               {line.consignment.receiver.name} · {line.consignment.receiver.city}
             </p>
           </div>
+          {line.rateCardId === null && (
+            <span
+              title="This customer had no active rate card. Enter this job's prices by hand; the invoice cannot be approved while it is $0."
+              className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+            >
+              No rate card
+            </span>
+          )}
           {line.edited && (
             <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
               Edited

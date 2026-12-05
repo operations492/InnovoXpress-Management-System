@@ -68,7 +68,15 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
+      {/*
+        `modal`, or the list cannot be scrolled with the mouse wheel. The panel
+        is portalled outside the order dialog, and the dialog's scroll lock
+        swallows wheel events everywhere outside itself. A modal popover takes
+        its own scroll lock, which outranks the dialog's while it is open and
+        allows scrolling inside the panel. Clicking outside still closes it.
+      */}
       <Popover
+        modal
         open={open}
         onOpenChange={(o) => {
           setOpen(o);
@@ -117,7 +125,7 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
             />
           </div>
 
-          <div className="max-h-[300px] overflow-y-auto" role="listbox">
+          <div className="max-h-[300px] overflow-y-auto overscroll-contain" role="listbox">
             {clientId && (
               <>
                 <Heading>

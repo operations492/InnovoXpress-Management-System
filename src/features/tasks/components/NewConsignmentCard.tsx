@@ -95,7 +95,10 @@ export function NewConsignmentCard({ open, onClose, onCreate }: Props) {
     <Modal
       open={open}
       onClose={onClose}
-      width={700}
+      // Wide on purpose: the form lays itself out in columns from about 900px
+      // of its own width. On a smaller screen the dialog shrinks to fit and the
+      // form drops back to one column on its own.
+      width={1180}
       title="New consignment"
       footer={
         <div className="flex items-center gap-2">

@@ -116,6 +116,14 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
    * that is already rendered, so nothing about the dialog's size changes.
    */
   const [dropUp, setDropUp] = useState(false);
+  /**
+   * Open leftward when the field sits on the right half of the screen. With the
+   * four windows in one row of the wide New consignment popup, a left-anchored
+   * panel on the last field hung past the dialog's right edge and gave the
+   * dialog a sideways scrollbar. The dialog is centred, so "right half of the
+   * screen" is "right half of the dialog".
+   */
+  const [alignRight, setAlignRight] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   // Draft state, so Cancel genuinely discards. The committed value only moves
@@ -136,6 +144,7 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
     // same question here, and the viewport is the one the browser can answer.
     const rect = wrapRef.current?.getBoundingClientRect();
     setDropUp(!!rect && rect.bottom + PANEL_HEIGHT_PX > window.innerHeight);
+    setAlignRight(!!rect && rect.left + rect.width / 2 > window.innerWidth / 2);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -269,7 +278,8 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
           role="dialog"
           aria-label={`Choose ${label}`}
           className={cn(
-            'absolute left-0 z-[60] w-max rounded-lg border bg-popover p-3 shadow-lg',
+            'absolute z-[60] w-max rounded-lg border bg-popover p-3 shadow-lg',
+            alignRight ? 'right-0' : 'left-0',
             dropUp ? 'bottom-full mb-1' : 'top-full mt-1',
           )}
           onKeyDown={(e) => {

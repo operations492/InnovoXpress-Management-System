@@ -800,6 +800,12 @@ function AddJobsModal({
                 <span className="font-mono text-muted-foreground">{day(j.deliveredAt)}</span>
                 <span className="min-w-0 truncate">
                   {j.receiverName} <span className="text-muted-foreground">{j.receiverCity}</span>
+                  {j.rateCardId === null && (
+                    // Goes on at $0 to be priced by hand; say so beside the $0.
+                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                      No rate card
+                    </span>
+                  )}
                 </span>
                 <span className="text-right font-mono font-semibold">{money(j.grandTotal)}</span>
               </div>

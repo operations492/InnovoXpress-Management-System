@@ -1620,6 +1620,8 @@ export interface InvoiceableJobDto {
   ok: boolean;
   /** Why it cannot be priced. Listed anyway, so nothing vanishes silently. */
   problem: string | null;
+  /** Null with `ok: true` means no rate card: it goes on at $0, priced by hand. */
+  rateCardId: string | null;
   clientReference: string | null;
   deliveredAt: string | null;
   senderName: string;

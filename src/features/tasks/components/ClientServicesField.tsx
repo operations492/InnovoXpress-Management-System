@@ -125,8 +125,12 @@ export function ClientServicesField({
         so every click fell through it and read as "outside", closing the list
         before a box could be ticked. Radix layers know about each other — a
         Radix popover inside a Radix dialog stays clickable and focusable.
+
+        `modal` so the list scrolls with the mouse wheel: the dialog's scroll
+        lock swallows wheel events outside itself, and the panel is portalled
+        outside it. A modal popover's own lock outranks the dialog's while open.
       */}
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover modal open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -167,7 +171,7 @@ export function ClientServicesField({
             />
           </div>
 
-          <div className="max-h-[300px] overflow-y-auto">
+          <div className="max-h-[300px] overflow-y-auto overscroll-contain">
             {loading ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">Loading…</p>
             ) : (
