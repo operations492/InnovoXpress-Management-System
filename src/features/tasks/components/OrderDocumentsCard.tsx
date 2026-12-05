@@ -10,6 +10,7 @@
  * minted per view, so it could never have lived in the order's cached detail.
  */
 import { useRef, useState } from 'react';
+import type { TaskStatus } from '@/domain/status';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { OrderDocFlags, OrderDocumentDto, OrderDocumentKind } from '@/lib/api';
@@ -25,6 +26,14 @@ const KINDS: Array<{ kind: OrderDocumentKind; title: string }> = [
   { kind: 'RELEASE_LETTER', title: 'Release letter' },
   { kind: 'BILL_OF_LADING', title: 'Bill of Lading' },
 ];
+
+/** The goods have been collected: the pickup stop is over. */
+const PICKUP_DONE: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
+  'PICKED_UP',
+  'EN_ROUTE_TO_DELIVERY',
+  'AT_DELIVERY',
+  'DELIVERED',
+]);
 
 const FLAGS: Array<{ key: keyof OrderDocFlags; label: string }> = [
   { key: 'showAtPickup', label: 'Show at pickup' },
@@ -69,9 +78,22 @@ interface OrderDocumentsCardProps {
   consignmentId: string;
   /** Operators attach, configure and clear; pass false for a read-only view. */
   canEdit?: boolean;
+  /**
+   * The order's status. A stop the driver has finished freezes its ticks (the
+   * server refuses the change too); attaching a document stays open throughout.
+   */
+  status?: TaskStatus;
 }
 
-export function OrderDocumentsCard({ consignmentId, canEdit = true }: OrderDocumentsCardProps) {
+export function OrderDocumentsCard({
+  consignmentId,
+  canEdit = true,
+  status,
+}: OrderDocumentsCardProps) {
+  const pickupDone = status !== undefined && PICKUP_DONE.has(status);
+  const deliveryDone = status === 'DELIVERED';
+  const legDone = (key: keyof OrderDocFlags) =>
+    key.endsWith('AtPickup') ? pickupDone : deliveryDone;
   const [error, setError] = useState('');
   /** Ticks not yet saved, per kind. A missing entry means nothing is pending. */
   const [draft, setDraft] = useState<Partial<Record<OrderDocumentKind, Flags>>>({});
@@ -193,11 +215,19 @@ export function OrderDocumentsCard({ consignmentId, canEdit = true }: OrderDocum
                   key={f.key}
                   label={f.label}
                   checked={view[f.key]}
-                  disabled={!canEdit || busy}
+                  disabled={!canEdit || busy || legDone(f.key)}
                   onChange={(e) => tick(kind, saved, f.key, e.target.checked)}
                 />
               ))}
             </div>
+
+            {pickupDone && (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {deliveryDone
+                  ? 'Delivered — both stops are done, so these settings are locked. The document stays on the order as a record.'
+                  : 'Pickup is done, so the pickup settings are locked.'}
+              </p>
+            )}
 
             {canEdit && dirty && (
               <div className="mt-2 flex items-center gap-2">
