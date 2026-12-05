@@ -20,9 +20,9 @@ describe('DriversPage', () => {
       screen.getByPlaceholderText('Search name, code or mobile'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show inactive' })).toBeInTheDocument();
-    // Says plainly where a login comes from, because the two tabs are separate.
+    // Says plainly that adding a driver also makes their app login.
     expect(
-      screen.getByText(/Logins are created on the Users tab/i),
+      screen.getByText(/Adding a driver creates their app login too/i),
     ).toBeInTheDocument();
   });
 });

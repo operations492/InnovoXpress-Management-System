@@ -1,11 +1,10 @@
 /**
  * Drivers — the courier roster.
  *
- * This is the roster, not accounts: identity, shift state, live load, photo and ID
- * card. A driver's login is created on the Users tab by linking to a row from
- * here, because a courier record and a sign-in are different things with different
- * lifetimes — someone can leave the company and their deliveries must still say
- * who made them.
+ * Everything about a driver lives here: identity, their phone-app login (a
+ * generated email and password, created with them and readable again by admins
+ * in Edit), shift state, live load, photo and ID card. Drivers leave by being
+ * deactivated, so their deliveries still say who made them.
  */
 import { useMemo, useState } from 'react';
 import { Avatar, Button, ConfirmDialog, DataTable, Icon, Input, type ColumnDef } from '@/ui';
@@ -74,6 +73,16 @@ export function DriversPage() {
       },
       { key: 'mobile', header: 'Mobile', render: (d) => d.mobile ?? '—' },
       {
+        key: 'login',
+        header: 'App login',
+        render: (d) =>
+          d.loginEmail ? (
+            <span className="font-mono text-[12px] text-body">{d.loginEmail}</span>
+          ) : (
+            <span className="text-muted-foreground">No login</span>
+          ),
+      },
+      {
         key: 'shift',
         header: 'Shift',
         render: (d) => (
@@ -100,9 +109,12 @@ export function DriversPage() {
         header: '',
         render: (d) => (
           <span className="flex items-center justify-end gap-1">
-            <Button variant="ghost" size="sm" onClick={() => setDocsFor(d)}>
-              {d.photoUrl ? 'Documents' : 'Add photo'}
-            </Button>
+            {/* Admins manage documents inside Edit; everyone else can still view them. */}
+            {!isAdmin && (
+              <Button variant="ghost" size="sm" onClick={() => setDocsFor(d)}>
+                Documents
+              </Button>
+            )}
             {isAdmin && (
               <>
                 <Button
@@ -141,7 +153,7 @@ export function DriversPage() {
           Drivers
         </h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          The courier roster. Logins are created on the Users tab by linking to a driver here.
+          The courier roster. Adding a driver creates their app login too; Edit shows it.
         </p>
       </div>
 
@@ -198,17 +210,7 @@ export function DriversPage() {
       </div>
 
       {dialog && (
-        <DriverFormDialog
-          open
-          mode={dialog.mode}
-          driver={dialog.driver}
-          onClose={() => setDialog(null)}
-          onCreate={(input) => actions.create(input)}
-          onUpdate={(id, patch) => {
-            const target = store.drivers.find((d) => d.id === id);
-            return target ? actions.save(target, patch) : Promise.resolve(null);
-          }}
-        />
+        <DriverFormDialog open driver={dialog.driver} onClose={() => setDialog(null)} />
       )}
 
       {docsFor && (

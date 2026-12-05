@@ -1,6 +1,4 @@
 import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import type { ChangeEvent, ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -98,13 +96,6 @@ export function UserFormDialog({
       setValue(name, e.target.value as never, { shouldDirty: true }),
   });
 
-  // Roster rows with no login yet. A driver row is created on the Drivers tab;
-  // this dialog only attaches a sign-in to one that already exists.
-  const unlinked = useQuery({
-    queryKey: ['users', 'unlinked-drivers'],
-    queryFn: () => api.listUnlinkedDrivers(),
-    enabled: open && mode === 'create',
-  });
 
   const submit = handleSubmit(async (values) => {
     if (mode === 'create') {
@@ -113,10 +104,6 @@ export function UserFormDialog({
         password: values.password,
         name: values.name.trim(),
         role: values.role,
-        // A login is attached to an existing roster row. The driver itself is
-        // created on the Drivers tab, because a courier record outlives any
-        // one account — people leave and their deliveries still name them.
-        ...(values.role === 'driver' ? { driverId: values.driverId } : {}),
       };
       await onCreate(payload);
     } else if (user) {
@@ -197,30 +184,7 @@ export function UserFormDialog({
           </p>
         )}
 
-        {v.role === 'driver' && mode === 'create' && (
-          <Field label="Driver" error={errors.driverId?.message}>
-            <Select
-              placeholder={
-                unlinked.isPending
-                  ? 'Loading…'
-                  : (unlinked.data?.data.length ?? 0) === 0
-                    ? 'Every driver already has a login'
-                    : 'Select a driver'
-              }
-              {...text('driverId')}
-              options={(unlinked.data?.data ?? []).map((d) => ({
-                value: d.id,
-                label: d.code ? `${d.name} · ${d.code}` : d.name,
-              }))}
-            />
-          </Field>
-        )}
 
-        {v.role === 'driver' && mode === 'edit' && (
-          <p className="text-[11.5px] text-muted-foreground">
-            Their name, code, mobile, photo and ID card live on the Drivers tab.
-          </p>
-        )}
       </div>
     </Modal>
   );

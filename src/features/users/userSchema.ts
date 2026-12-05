@@ -11,10 +11,10 @@ import { z } from 'zod';
 export const ROLES = ['admin', 'operator', 'driver'] as const;
 export type Role = (typeof ROLES)[number];
 
+/** Staff roles only: drivers and their logins are managed on the Drivers page. */
 export const ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
   { value: 'operator', label: 'Operator' },
-  { value: 'driver', label: 'Driver' },
 ];
 
 /**

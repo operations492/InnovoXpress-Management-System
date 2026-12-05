@@ -148,18 +148,16 @@ describe('the Users tab', () => {
 describe('the Users page', () => {
   beforeEach(() => stubApi('admin'));
 
-  it('lists everyone with their role and status', async () => {
+  it('lists staff with their role and status, leaving drivers to the Drivers page', async () => {
     render(
       <AppProviders>
         <UsersPage />
       </AppProviders>,
     );
-    expect(await screen.findByText('Ahsan Iqbal')).toBeTruthy();
-    expect(screen.getByText('Operations')).toBeTruthy();
-    expect(screen.getAllByText('driver').length).toBeGreaterThan(0);
-    // A driver row shows the roster link, and that they have clocked on.
-    expect(screen.getByText('DRV-008')).toBeTruthy();
-    expect(screen.getByText('on shift')).toBeTruthy();
+    expect(await screen.findByText('Operations')).toBeTruthy();
+    expect(screen.getAllByText('admin').length).toBeGreaterThan(0);
+    // A driver's login is created and shown with the driver, not here.
+    expect(screen.queryByText('Ahsan Iqbal')).toBeNull();
   });
 
   it('hides inactive users until asked', async () => {
@@ -169,7 +167,7 @@ describe('the Users page', () => {
         <UsersPage />
       </AppProviders>,
     );
-    await screen.findByText('Ahsan Iqbal');
+    await screen.findByText('Operations');
     expect(screen.queryByText('Former Operator')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: /show inactive/i }));
@@ -210,10 +208,11 @@ describe('the Users page', () => {
         <UsersPage />
       </AppProviders>,
     );
-    await user.click(await screen.findByRole('button', { name: /actions for Ahsan Iqbal/i }));
+    await user.click(await screen.findByRole('button', { name: /show inactive/i }));
+    await user.click(await screen.findByRole('button', { name: /actions for Former Operator/i }));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
 
-    expect(await screen.findByDisplayValue('Driver')).not.toBeDisabled();
+    expect(await screen.findByDisplayValue('Operator')).not.toBeDisabled();
   });
 
   it('refuses an operator, without pretending that is the real protection', async () => {

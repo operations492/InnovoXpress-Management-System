@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { DRIVERS_KEY } from '@/store/TasksProvider';
 import type {
   Driver,
+  DriverAccount,
   DriverDetail,
   DriverDocKind,
   DriverDocuments,
@@ -25,7 +26,8 @@ interface DriversStore {
   drivers: Driver[];
   loading: boolean;
   error: Error | null;
-  create: (input: DriverInput) => Promise<DriverDetail>;
+  /** Adds the driver and their generated app login. */
+  create: (input: DriverInput) => Promise<DriverAccount>;
   update: (id: string, patch: DriverPatch) => Promise<DriverDetail>;
   remove: (id: string) => Promise<void>;
   uploadDocument: (id: string, kind: DriverDocKind, file: File) => Promise<DriverDocuments>;
@@ -51,7 +53,7 @@ export function DriversProvider({ children }: { children: ReactNode }) {
 
   const { mutateAsync: create } = useMutation({
     mutationFn: (input: DriverInput) => api.createDriver(input),
-    onSuccess: (d) => invalidate(d.id),
+    onSuccess: (d) => invalidate(d.driverId),
   });
 
   const { mutateAsync: update } = useMutation({

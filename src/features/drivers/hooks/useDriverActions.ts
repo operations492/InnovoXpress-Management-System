@@ -4,6 +4,7 @@ import { useToast } from '@/components/Toast';
 import { useDriversStore } from '@/store/DriversProvider';
 import type {
   Driver,
+  DriverAccount,
   DriverDetail,
   DriverDocKind,
   DriverDocuments,
@@ -29,10 +30,10 @@ export function useDriverActions() {
 
   return useMemo(
     () => ({
-      create: async (input: DriverInput): Promise<DriverDetail | null> => {
+      create: async (input: DriverInput): Promise<DriverAccount | null> => {
         try {
           const created = await store.create(input);
-          flash(`${created.name} added to the roster`);
+          flash(`${input.name} added to the roster`);
           return created;
         } catch (e) {
           flash(`Could not add driver: ${reason(e)}`);

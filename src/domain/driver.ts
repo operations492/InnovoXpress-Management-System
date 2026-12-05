@@ -1,12 +1,13 @@
 /**
  * Drivers — the courier roster.
  *
- * A driver row and a login are different things: the Drivers tab owns the roster,
- * `/api/users` owns accounts, and a row can have at most one login. Types alias
+ * A driver and their app login are created together on the Drivers tab, with a
+ * generated email and password (served from `/api/users/drivers`). Types alias
  * the API DTOs, the same as `serviceLevel.ts` and `client.ts`.
  */
 import type {
   CreateDriverPayload,
+  DriverAccountDto,
   DriverDetailDto,
   DriverDocKind,
   DriverDocumentsDto,
@@ -19,6 +20,7 @@ export type Driver = DriverDto;
 export type DriverDetail = DriverDetailDto;
 export type DriverDocuments = DriverDocumentsDto;
 export type DriverInput = CreateDriverPayload;
+export type DriverAccount = DriverAccountDto;
 export type DriverPatch = UpdateDriverPayload;
 export type UnlinkedDriver = UnlinkedDriverDto;
 export type { DriverDocKind };

@@ -225,6 +225,8 @@ export interface DriverDto {
   shiftEndedAt: string | null;
   /** Short-lived signed link, null until a photo is uploaded. */
   photoUrl: string | null;
+  /** The generated app sign-in address; null only for a driver with no login. */
+  loginEmail: string | null;
 }
 
 export interface ItemDto {
@@ -333,9 +335,8 @@ export interface CreateUserPayload {
   email: string;
   password: string;
   name: string;
+  /** Staff only: drivers (and their logins) are added on the Drivers page. */
   role: UserRole;
-  /** Sent only for a driver — creates the roster row alongside the login. */
-  newDriver?: { name: string; code?: string; mobile?: string };
 }
 
 export interface UpdateUserPayload {
@@ -1084,7 +1085,14 @@ export const api = {
 
   getDriver: (id: string) => get<DriverDetailDto>(`/api/drivers/${id}`),
 
-  createDriver: (body: CreateDriverPayload) => post<DriverDetailDto>('/api/drivers', body),
+  /** Adds the driver AND their app login (generated email + password), admin only. */
+  createDriver: (body: CreateDriverPayload) => post<DriverAccountDto>('/api/users/drivers', body),
+  /** The driver's sign-in address and password, for admins on the Drivers page. */
+  driverCredentials: (id: string) =>
+    get<DriverCredentialsDto>(`/api/users/drivers/${id}/credentials`),
+  /** Generate a new app password (creating the login if somehow missing). */
+  resetDriverPassword: (id: string) =>
+    post<DriverCredentialsDto>(`/api/users/drivers/${id}/password`, {}),
 
   updateDriver: (id: string, body: UpdateDriverPayload) =>
     patch<DriverDetailDto>(`/api/drivers/${id}`, body),
@@ -1873,11 +1881,24 @@ export interface DriverDocumentsDto {
   idCardUrl: string | null;
 }
 
+/** A new driver. Their app login is generated with them, so there is nothing more to send. */
 export interface CreateDriverPayload {
   name: string;
-  code?: string;
-  mobile?: string;
-  email?: string;
+  code: string;
+  mobile: string;
+}
+
+/** POST /api/users/drivers — the new driver and their generated login, shown once. */
+export interface DriverAccountDto {
+  driverId: string;
+  email: string;
+  password: string;
+}
+
+/** A driver's app login. `password` is null when none is on record (set before this existed). */
+export interface DriverCredentialsDto {
+  email: string | null;
+  password: string | null;
 }
 
 export interface UpdateDriverPayload {

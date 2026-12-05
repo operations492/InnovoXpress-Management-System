@@ -102,6 +102,8 @@ export function UsersPage() {
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return store.users.filter((u) => {
+      // Driver logins are managed with the driver, on the Drivers page.
+      if (u.role === 'driver') return false;
       if (!showInactive && !u.active) return false;
       if (role && u.role !== role) return false;
       if (!needle) return true;
@@ -145,20 +147,6 @@ export function UsersPage() {
               <span className="inline-block size-2 rounded-full bg-muted-foreground/50" />
               Inactive
             </span>
-          ),
-      },
-      {
-        key: 'driver',
-        header: 'Driver',
-        width: 150,
-        render: (u) =>
-          u.driver ? (
-            <span className="flex flex-col">
-              <span className="text-[12.5px] text-body">{u.driver.code ?? u.driver.name}</span>
-              {u.driver.onShift && <span className="text-[11px] text-success">on shift</span>}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">—</span>
           ),
       },
       {
@@ -208,7 +196,7 @@ export function UsersPage() {
       <div>
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">Users</h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          Admins and operators sign in here; drivers sign in on the phone app.
+          Admins and operators. Drivers' phone-app logins are on the Drivers page.
         </p>
       </div>
 
