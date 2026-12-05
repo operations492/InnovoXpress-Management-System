@@ -7,13 +7,15 @@
  * back, because it is a different journey and usually a different price. The
  * price of a local job is simply a route whose two zones are the same.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Icon, Input, Modal, Select } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
-import { api, type CardServiceDto, type RouteRateDto } from '@/lib/api';
+import { api, type CardServiceDto, type RouteRateDto, type ServiceHoursDto } from '@/lib/api';
+import { ADDITIONAL_SERVICES_KEY } from '@/store/AdditionalServicesProvider';
+import { Window, hoursProblem, summariseHours } from './components/ServiceHoursModal';
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Unknown error';
@@ -539,6 +541,7 @@ export function RateCardEditorPage() {
       <ServicesDialog
         open={servicesOpen}
         cardId={cardId}
+        hours={card.data?.hours}
         onClose={() => setServicesOpen(false)}
       />
 
@@ -577,6 +580,22 @@ export function RateCardEditorPage() {
   );
 }
 
+/** A card with no hours of its own: every window follows the standard ones. */
+const NO_HOURS: ServiceHoursDto = {
+  weekdayFrom: null,
+  weekdayTo: null,
+  weekendFrom: null,
+  weekendTo: null,
+};
+
+const sameHours = (a: ServiceHoursDto, b: ServiceHoursDto) =>
+  a.weekdayFrom === b.weekdayFrom &&
+  a.weekdayTo === b.weekdayTo &&
+  a.weekendFrom === b.weekendFrom &&
+  a.weekendTo === b.weekendTo;
+
+const hasHours = (h: ServiceHoursDto) => !sameHours(h, NO_HOURS);
+
 /**
  * Every accessorial at once, with this card's price over the catalogue's.
  *
@@ -587,14 +606,19 @@ export function RateCardEditorPage() {
  * The box is empty while the card follows the standard price and shows that
  * price as its placeholder, so an operator can see what they are departing
  * from; emptying it again is how they go back.
+ *
+ * The After Hour Charge also carries this card's own business hours, edited on
+ * its row. A blank window falls back to the charge's standard hours.
  */
 function ServicesDialog({
   open,
   cardId,
+  hours,
   onClose,
 }: {
   open: boolean;
   cardId: string;
+  hours: ServiceHoursDto | undefined;
   onClose: () => void;
 }) {
   const { flash } = useToast();
@@ -607,16 +631,61 @@ function ServicesDialog({
     enabled: open,
   });
 
+  // Same key as the Additional services screen, so this shares its cache. Only
+  // read to show the standard hours a blank window falls back to.
+  const catalogue = useQuery({
+    queryKey: ADDITIONAL_SERVICES_KEY,
+    queryFn: () => api.listAdditionalServices({ includeInactive: true }),
+    staleTime: 60_000,
+    enabled: open,
+  });
+
+  /*
+   * Null while untouched, so the editor follows the card as it loads rather
+   * than freezing whatever was there on the first render.
+   */
+  const savedHours = hours ?? NO_HOURS;
+  const [hoursDraft, setHoursDraft] = useState<ServiceHoursDto | null>(null);
+  const [editingHours, setEditingHours] = useState(false);
+  const shownHours = hoursDraft ?? savedHours;
+  const hoursDirty = !sameHours(shownHours, savedHours);
+  const hoursError = hoursProblem(shownHours);
+
   const all = services.data ?? [];
 
   /*
    * Only the charges this card actually prices, plus any added in this sitting.
    * The catalogue can run to dozens of accessorials and a customer is usually
    * billed for a handful; the rest are behind the dropdown at the bottom.
+   * The After Hour Charge also stays while the card has hours of its own, so
+   * those hours are never set somewhere nobody can see them.
    */
   const [extra, setExtra] = useState<Set<string>>(new Set());
-  const rows = all.filter((s) => s.override !== null || extra.has(s.id));
+  const rows = all.filter(
+    (s) =>
+      s.override !== null ||
+      extra.has(s.id) ||
+      (s.trigger === 'AFTER_HOURS' && hasHours(savedHours)),
+  );
   const addable = all.filter((s) => !rows.some((r) => r.id === s.id));
+
+  /** What the After Hour Charge row says under its title. */
+  const hoursSummary = (s: CardServiceDto) => {
+    const standard = (catalogue.data ?? []).find((c) => c.id === s.id)?.hours ?? NO_HOURS;
+    if (!hasHours(shownHours)) {
+      return hasHours(standard) ? `Standard: ${summariseHours(standard)}` : 'Standard hours';
+    }
+    // A blank window uses the standard one, so show what will actually apply.
+    const blank = (from: string | null, to: string | null) => from === null && to === null;
+    const weekday = blank(shownHours.weekdayFrom, shownHours.weekdayTo) ? standard : shownHours;
+    const weekend = blank(shownHours.weekendFrom, shownHours.weekendTo) ? standard : shownHours;
+    return summariseHours({
+      weekdayFrom: weekday.weekdayFrom,
+      weekdayTo: weekday.weekdayTo,
+      weekendFrom: weekend.weekendFrom,
+      weekendTo: weekend.weekendTo,
+    });
+  };
 
   const stored = (s: CardServiceDto) => {
     const v = s.override?.rate;
@@ -626,6 +695,8 @@ function ServicesDialog({
   const shown = (s: CardServiceDto) => draft[s.id] ?? stored(s);
 
   const dirty = rows.filter((s) => shown(s) !== stored(s));
+  // The hours count as one change, however many of the four boxes moved.
+  const pending = dirty.length + (hoursDirty ? 1 : 0);
 
   const forget = (id: string) => {
     setExtra((prev) => {
@@ -677,11 +748,29 @@ function ServicesDialog({
           rate: v === '' ? null : Number(v),
         });
       }
+      if (hoursDirty) {
+        // Nothing set at all is spelled null: the card follows the standard hours.
+        await api.updateRateCard(cardId, { hours: hasHours(shownHours) ? shownHours : null });
+      }
+      return { count: dirty.length, savedHours: hoursDirty };
     },
-    onSuccess: () => {
+    onSuccess: async ({ count, savedHours: hoursSaved }) => {
       setDraft({});
       void qc.invalidateQueries({ queryKey: ['cardServices', cardId] });
-      flash(`${dirty.length} service${dirty.length === 1 ? '' : 's'} saved`);
+      if (hoursSaved) {
+        // Wait for the card to come back before dropping the draft, so the row
+        // never flashes the old hours in between.
+        await qc.invalidateQueries({ queryKey: ['rateCard', cardId] });
+        setHoursDraft(null);
+      }
+      const rates = `${count} service${count === 1 ? '' : 's'}`;
+      flash(
+        count > 0 && hoursSaved
+          ? `${rates} and hours saved`
+          : hoursSaved
+            ? 'Hours saved'
+            : `${rates} saved`,
+      );
     },
     onError: (e) => flash(reason(e)),
   });
@@ -701,9 +790,9 @@ function ServicesDialog({
             variant="primary"
             size="sm"
             onClick={() => save.mutate()}
-            disabled={dirty.length === 0 || save.isPending}
+            disabled={pending === 0 || hoursError !== null || save.isPending}
           >
-            {dirty.length > 0 ? `Save ${dirty.length}` : 'Save'}
+            {pending > 0 ? `Save ${pending}` : 'Save'}
           </Button>
         </>
       }
@@ -725,41 +814,86 @@ function ServicesDialog({
           </p>
         ) : (
           rows.map((s) => (
-            <div
-              key={s.id}
-              className="grid grid-cols-[1fr_140px_28px] items-center gap-2 border-b py-1.5 last:border-b-0"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm text-foreground">{s.name}</span>
-                {s.trigger !== 'MANUAL' && (
-                  /* Priced here like any other, but nobody ticks it on an order:
-                     the system applies it from the job's own time. */
-                  <span
-                    title="Applied automatically — operators never tick this one"
-                    className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-primary"
-                  >
-                    Auto
-                  </span>
-                )}
-              </span>
-              <Input
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder={s.defaultRate === null ? 'Not priced' : String(s.defaultRate)}
-                value={shown(s)}
-                onChange={(e) => setDraft((prev) => ({ ...prev, [s.id]: e.target.value }))}
-              />
-              <button
-                type="button"
-                aria-label={`Remove ${s.name}`}
-                disabled={remove.isPending}
-                onClick={() => (s.override ? remove.mutate(s.id) : forget(s.id))}
-                className="text-muted-foreground hover:text-destructive"
-              >
-                <Icon name="x" size={13} />
-              </button>
-            </div>
+            <Fragment key={s.id}>
+              <div className="grid grid-cols-[1fr_140px_28px] items-center gap-2 border-b py-1.5 last:border-b-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-sm text-foreground">{s.name}</span>
+                      {s.trigger !== 'MANUAL' && (
+                        /* Priced here like any other, but nobody ticks it on an order:
+                           the system applies it from the job's own time. */
+                        <span
+                          title="Applied automatically — operators never tick this one"
+                          className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-primary"
+                        >
+                          Auto
+                        </span>
+                      )}
+                    </span>
+                    {s.trigger === 'AFTER_HOURS' && (
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        {hoursSummary(s)}
+                      </span>
+                    )}
+                  </div>
+                  {s.trigger === 'AFTER_HOURS' && (
+                    <Button variant="ghost" size="sm" onClick={() => setEditingHours((v) => !v)}>
+                      Hours
+                    </Button>
+                  )}
+                </div>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder={s.defaultRate === null ? 'Not priced' : String(s.defaultRate)}
+                  value={shown(s)}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove ${s.name}`}
+                  disabled={remove.isPending}
+                  onClick={() => (s.override ? remove.mutate(s.id) : forget(s.id))}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Icon name="x" size={13} />
+                </button>
+              </div>
+              {s.trigger === 'AFTER_HOURS' && (editingHours || hoursError !== null) && (
+                /* This customer's working hours; the charge applies outside them. */
+                <div className="my-1.5 flex flex-col gap-3 rounded-md border bg-muted/40 p-3">
+                  <Window
+                    label="Monday to Friday"
+                    from={shownHours.weekdayFrom}
+                    to={shownHours.weekdayTo}
+                    onChange={(weekdayFrom, weekdayTo) =>
+                      setHoursDraft({ ...shownHours, weekdayFrom, weekdayTo })
+                    }
+                  />
+                  <Window
+                    label="Saturday and Sunday"
+                    from={shownHours.weekendFrom}
+                    to={shownHours.weekendTo}
+                    onChange={(weekendFrom, weekendTo) =>
+                      setHoursDraft({ ...shownHours, weekendFrom, weekendTo })
+                    }
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!hasHours(shownHours)}
+                      onClick={() => setHoursDraft(NO_HOURS)}
+                    >
+                      Use standard hours
+                    </Button>
+                  </div>
+                  {hoursError && <span className="text-xs text-destructive">{hoursError}</span>}
+                </div>
+              )}
+            </Fragment>
           ))
         )}
       </div>
@@ -839,7 +973,9 @@ function ServicesDialog({
         <span className="mx-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 font-mono text-[9px] font-semibold uppercase text-primary">
           Auto
         </span>
-        is applied by the system from the job&rsquo;s time; nobody ticks it on an order.
+        is applied by the system from the job&rsquo;s time; nobody ticks it on an order. The
+        After Hour Charge&rsquo;s times for this customer are set with Hours on its row; blank
+        uses its standard hours.
       </p>
     </Modal>
   );
