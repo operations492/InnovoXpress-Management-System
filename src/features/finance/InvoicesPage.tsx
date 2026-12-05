@@ -99,7 +99,7 @@ export function InvoicesPage() {
           />
           <Input
             icon={<Icon name="search" size={14} />}
-            placeholder="Invoice number or customer"
+            placeholder="Invoice number, customer or bill-to"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ width: 240 }}
@@ -160,6 +160,14 @@ export function InvoicesPage() {
                   <span className="font-mono text-[10px] text-muted-foreground">
                     {inv.client.code}
                   </span>
+                  {inv.billToOverride && (
+                    <span
+                      className="ml-2 text-[11px] text-amber-700"
+                      title="Billed to this name on this invoice only"
+                    >
+                      → {inv.billToOverride.name}
+                    </span>
+                  )}
                   <span className="ml-2 text-[10px] text-muted-foreground">
                     {inv.consignmentCount} job{inv.consignmentCount === 1 ? '' : 's'}
                   </span>

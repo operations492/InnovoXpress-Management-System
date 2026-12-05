@@ -10,6 +10,7 @@ import type { Task } from '@/domain/types';
 import { ItemsEditor } from './ItemsEditor';
 import { PodPanel } from './PodPanel';
 import { OrderDocumentsCard } from './OrderDocumentsCard';
+import { PriorityChip } from './taskColumns';
 import { api } from '@/lib/api';
 import { openPdfInTab } from '@/lib/print';
 
@@ -159,7 +160,9 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
                 dash('')
               )}
             </DetailRow>
-            <DetailRow label="Priority">{task.priority}</DetailRow>
+            <DetailRow label="Priority">
+              <PriorityChip priority={task.priority} />
+            </DetailRow>
             <DetailRow label="Merchant">{dash(task.merchant)}</DetailRow>
             <DetailRow label="Requester">
               {dash(task.requester)}

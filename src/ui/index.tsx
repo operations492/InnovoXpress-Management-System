@@ -124,6 +124,8 @@ export interface DataTableProps<Row> {
   onToggleAll?: () => void;
   emptyText?: string;
   style?: CSSProperties;
+  /** Extra classes for one row, e.g. tinting high-priority jobs. */
+  rowClassName?: (row: Row) => string | undefined;
 }
 
 const alignClass = (a?: 'left' | 'right' | 'center') =>
@@ -139,6 +141,7 @@ export function DataTable<Row>({
   onToggleAll,
   emptyText = 'No data available',
   style,
+  rowClassName,
 }: DataTableProps<Row>): ReactElement {
   const keyOf = (row: Row, i: number) => (rowKey ? rowKey(row, i) : i);
   const allChecked = !!selectable && rows.length > 0 && rows.every((r, i) => selectedKeys.includes(keyOf(r, i)));
@@ -177,7 +180,11 @@ export function DataTable<Row>({
               const k = keyOf(row, i);
               const selected = selectedKeys.includes(k);
               return (
-                <TableRow key={k} data-state={selected ? 'selected' : undefined}>
+                <TableRow
+                  key={k}
+                  data-state={selected ? 'selected' : undefined}
+                  className={rowClassName?.(row)}
+                >
                   {selectable && (
                     <TableCell className="w-9">
                       <ShCheckbox

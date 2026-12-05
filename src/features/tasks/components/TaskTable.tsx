@@ -33,6 +33,10 @@ export function TaskTable({
       onToggleRow={(key) => onToggleRow(String(key))}
       onToggleAll={onToggleAll}
       emptyText="No tasks found"
+      // High priority must be impossible to miss in a long list.
+      rowClassName={(r) =>
+        r.priority === 'High' ? 'bg-danger/[0.06] hover:bg-danger/10' : undefined
+      }
     />
   );
 }

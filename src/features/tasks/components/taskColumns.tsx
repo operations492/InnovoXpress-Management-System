@@ -162,7 +162,33 @@ function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
   );
 }
 
+/** The red tag a high-priority job carries on its leading column. */
+function HighTag() {
+  return (
+    <span
+      title="High priority"
+      className="shrink-0 rounded bg-danger px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none tracking-wide text-white"
+    >
+      High
+    </span>
+  );
+}
+
+/** Priority as a chip: red for High, muted for Low, plain for Normal. */
+export function PriorityChip({ priority }: { priority: Task['priority'] }) {
+  if (priority === 'High') return <HighTag />;
+  if (priority === 'Low') {
+    return (
+      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Low</span>
+    );
+  }
+  return <span className="text-muted-foreground">Normal</span>;
+}
+
 export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDef<Task>[] {
+  // The HIGH tag rides on whichever identifying column leads: the order
+  // number by default, the destination when the order number is hidden.
+  const tagOn = visibleKeys.includes('orderNo') ? 'orderNo' : 'dest';
   const cols: ColumnDef<Task>[] = visibleKeys.map((key) => {
     const meta = COLUMNS.find((c) => c.key === key);
     const header = (
@@ -175,21 +201,38 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
     );
     const base = { key, header, width: meta?.width, align: meta?.align };
 
-    if (key === 'dest') return { ...base, render: (t: Task) => <DestCell task={t} onView={h.onView} /> };
+    if (key === 'dest')
+      return {
+        ...base,
+        render: (t: Task) =>
+          tagOn === 'dest' && t.priority === 'High' ? (
+            <span className="flex items-center gap-1.5">
+              <HighTag />
+              <DestCell task={t} onView={h.onView} />
+            </span>
+          ) : (
+            <DestCell task={t} onView={h.onView} />
+          ),
+      };
+    if (key === 'priority')
+      return { ...base, render: (t: Task) => <PriorityChip priority={t.priority} /> };
     // The order number leads the default layout, so it opens View the way the
     // destination address did when that column led.
     if (key === 'orderNo')
       return {
         ...base,
         render: (t: Task) => (
-          <button
-            type="button"
-            className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
-            title={t.orderNo}
-            onClick={() => h.onView(t.id)}
-          >
-            {dash(t.orderNo)}
-          </button>
+          <span className="flex items-center gap-1.5">
+            {t.priority === 'High' && <HighTag />}
+            <button
+              type="button"
+              className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
+              title={t.orderNo}
+              onClick={() => h.onView(t.id)}
+            >
+              {dash(t.orderNo)}
+            </button>
+          </span>
         ),
       };
     if (key === 'driver')
