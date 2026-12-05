@@ -149,8 +149,8 @@ interface TaskFormProps {
 export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: TaskFormProps) {
   /*
    * Real customers only. The built-in Walk-in account (code WLK) is left out
-   * because "No client" already means exactly that — listing both would offer
-   * two names for one choice.
+   * because the blank "Walk-in" choice already means exactly that — listing
+   * both would offer two names for one choice.
    */
   const clientNames = (clients ?? []).filter((c) => c.code !== 'WLK').map((c) => c.name);
 
@@ -191,15 +191,14 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               <Select options={PRIORITY_OPTIONS} {...text('priority')} />
             </Field>
             {/*
-              A real customer, or "No client". Nothing can be typed: an order
+              A real customer, or "Walk-in". Nothing can be typed: an order
               either belongs to a customer that exists or to none, and "none" is
               filed under the built-in Walk-in account so it still gets an order
-              number. A Walk-in order reopened here shows "No client", because
-              that is what it is.
+              number. A Walk-in order reopened here shows "Walk-in".
             */}
             <Field label="Client">
               <Select
-                placeholder="No client"
+                placeholder="Walk-in"
                 options={clientNames}
                 value={clientNames.includes(v.merchant) ? v.merchant : ''}
                 onChange={pickClient}

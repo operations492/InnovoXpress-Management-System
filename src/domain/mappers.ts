@@ -420,8 +420,8 @@ export function toConsignmentPayload(
   if (deliverAfter) payload.deliverAfter = deliverAfter;
   if (deliverBefore) payload.deliverBefore = deliverBefore;
 
-  // The Client dropdown offers real customers or "No client". A picked customer
-  // sends its id; "No client" sends customerName: null, which the API files
+  // The Client dropdown offers real customers or "Walk-in". A picked customer
+  // sends its id; "Walk-in" sends customerName: null, which the API files
   // under the built-in Walk-in account so the order still gets a number. Sent
   // on create and update alike, so changing the dropdown moves the order.
   const name = values.merchant === NO_CLIENT ? '' : values.merchant.trim();
