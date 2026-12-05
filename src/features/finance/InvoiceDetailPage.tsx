@@ -501,10 +501,11 @@ function SendInvoiceModal({
   useEffect(() => {
     if (!open) return;
     setTo(inv.billTo.email ?? '');
-    setCc('');
+    // The customer's saved Cc list; still editable for this one send.
+    setCc((inv.billTo.ccEmails ?? []).join(', '));
     setMessage('');
     setError('');
-  }, [open, inv.billTo.email]);
+  }, [open, inv.billTo.email, inv.billTo.ccEmails]);
 
   const toList = emails(to);
   const ccList = emails(cc);
@@ -559,7 +560,7 @@ function SendInvoiceModal({
           />
           {!inv.billTo.email && (
             <span className="text-[11px] text-amber-700">
-              This customer has no saved email. Type one, or add it on the Clients page.
+              This customer has no main email. Type one, or add it on the Clients page.
             </span>
           )}
         </label>

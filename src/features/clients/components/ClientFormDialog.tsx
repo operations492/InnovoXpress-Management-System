@@ -9,7 +9,13 @@ import { Button, Input, Modal, Textarea } from '@/ui';
 import { AddressField } from '@/features/tasks/components/AddressAutocomplete';
 
 import { addressFromForm, formFromClient, sameAddress } from '../clientAddress';
-import { clientFormSchema, EMPTY_CLIENT_FORM, hasAddress, type ClientFormValues } from '../clientSchema';
+import {
+  clientFormSchema,
+  EMPTY_CLIENT_FORM,
+  hasAddress,
+  parseEmails,
+  type ClientFormValues,
+} from '../clientSchema';
 
 /**
  * Create or edit a client.
@@ -70,7 +76,6 @@ export function ClientFormDialog({
     for (const k of [
       'contactName',
       'phone',
-      'email',
       'line1',
       'city',
       'province',
@@ -90,6 +95,8 @@ export function ClientFormDialog({
       const created = await onCreate({
         name: values.name,
         code: values.code,
+        email: values.email || null,
+        ccEmails: parseEmails(values.ccEmails),
         ...(address ? { address } : {}),
       });
       if (created) onClose();
@@ -103,6 +110,9 @@ export function ClientFormDialog({
     const patch: UpdateClientPayload = {};
     if (values.name !== client.name) patch.name = values.name;
     if (values.code !== client.code) patch.code = values.code;
+    if ((values.email || null) !== (client.email ?? null)) patch.email = values.email || null;
+    const cc = parseEmails(values.ccEmails);
+    if (cc.join(',') !== (client.ccEmails ?? []).join(',')) patch.ccEmails = cc;
     if (!sameAddress(address, client.address)) patch.address = address;
 
     if (Object.keys(patch).length === 0) {
@@ -157,6 +167,28 @@ export function ClientFormDialog({
           </div>
         </Section>
 
+        <Section title="Invoice emails">
+          <Field
+            label="Main email"
+            required={v.code.trim().toUpperCase() !== 'WLK'}
+            error={errors.email?.message}
+            hint="Invoices are sent to this address — picked automatically when you send one."
+          >
+            <Input placeholder="accounts@customer.com" {...text('email')} />
+          </Field>
+          <Field
+            label="Cc emails"
+            error={errors.ccEmails?.message}
+            hint="Optional. Everyone here gets a copy of every invoice. Separate with commas."
+          >
+            <Textarea
+              rows={2}
+              placeholder="manager@customer.com, finance@customer.com"
+              {...text('ccEmails')}
+            />
+          </Field>
+        </Section>
+
         <Section
           title="Billing address"
           action={
@@ -201,15 +233,12 @@ export function ClientFormDialog({
             </span>
           )}
 
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
             <Field label="Contact name" error={errors.contactName?.message}>
               <Input placeholder="Who to ask for" {...text('contactName')} />
             </Field>
             <Field label="Phone" error={errors.phone?.message}>
               <Input placeholder="416 555 0134" {...text('phone')} />
-            </Field>
-            <Field label="Email" error={errors.email?.message}>
-              <Input placeholder="dock@example.com" {...text('email')} />
             </Field>
           </div>
 

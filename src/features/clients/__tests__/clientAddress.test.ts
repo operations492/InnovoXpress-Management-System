@@ -4,12 +4,18 @@ import type { Client } from '@/domain/client';
 import { canDelete, canEditCode, addressLine, senderFromClient } from '@/domain/client';
 
 import { addressFromForm, formFromClient, sameAddress } from '../clientAddress';
-import { clientFormSchema, EMPTY_CLIENT_FORM, type ClientFormValues } from '../clientSchema';
+import {
+  clientFormSchema,
+  EMPTY_CLIENT_FORM,
+  parseEmails,
+  type ClientFormValues,
+} from '../clientSchema';
 
 const PINNED: ClientFormValues = {
   ...EMPTY_CLIENT_FORM,
   name: 'Daraz',
   code: 'DRZ',
+  email: 'accounts@daraz.example',
   line1: '1 Robert Speck Pkwy',
   city: 'Mississauga',
   province: 'ON',
@@ -24,13 +30,14 @@ function client(over: Partial<Client> = {}): Client {
     name: 'Daraz',
     code: 'DRZ',
     active: true,
+    email: null,
+    ccEmails: [],
     usageCount: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     address: {
       contactName: null,
       phone: null,
-      email: null,
       line1: '1 Robert Speck Pkwy',
       city: 'Mississauga',
       province: 'ON',
@@ -45,7 +52,12 @@ function client(over: Partial<Client> = {}): Client {
 
 describe('clientFormSchema', () => {
   it('accepts a client with no address at all', () => {
-    const r = clientFormSchema.safeParse({ ...EMPTY_CLIENT_FORM, name: 'Daraz', code: 'DRZ' });
+    const r = clientFormSchema.safeParse({
+      ...EMPTY_CLIENT_FORM,
+      name: 'Daraz',
+      code: 'DRZ',
+      email: 'accounts@daraz.example',
+    });
     expect(r.success).toBe(true);
   });
 
@@ -69,7 +81,18 @@ describe('clientFormSchema', () => {
     expect(clientFormSchema.safeParse({ ...PINNED, postcode: 'nope' }).success).toBe(false);
     expect(clientFormSchema.safeParse({ ...PINNED, postcode: 'l4z1s1' }).success).toBe(true);
     expect(clientFormSchema.safeParse({ ...PINNED, email: 'bad' }).success).toBe(false);
-    expect(clientFormSchema.safeParse({ ...PINNED, email: '' }).success).toBe(true);
+  });
+
+  it('requires the main email (invoices go there), except for the Walk-in account', () => {
+    expect(clientFormSchema.safeParse({ ...PINNED, email: '' }).success).toBe(false);
+    expect(clientFormSchema.safeParse({ ...PINNED, code: 'WLK', email: '' }).success).toBe(true);
+  });
+
+  it('accepts a Cc list separated by commas or semicolons, and rejects a bad entry', () => {
+    const ok = { ...PINNED, ccEmails: 'a@x.com, b@y.com; c@z.com' };
+    expect(clientFormSchema.safeParse(ok).success).toBe(true);
+    expect(parseEmails(ok.ccEmails)).toEqual(['a@x.com', 'b@y.com', 'c@z.com']);
+    expect(clientFormSchema.safeParse({ ...PINNED, ccEmails: 'a@x.com, nope' }).success).toBe(false);
   });
 });
 

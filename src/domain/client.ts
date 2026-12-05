@@ -39,7 +39,8 @@ export function senderFromClient(client: ClientRefDto): Partial<TaskFormValues> 
   return {
     requester: a.contactName ?? client.name,
     requesterPhone: a.phone ?? '',
-    requesterEmail: a.email ?? '',
+    // A client's email is now its INVOICE address, not the pickup contact's.
+    requesterEmail: '',
     dispatchAddress: a.line1,
     dispatchCity: a.city,
     dispatchProvince: a.province ?? '',

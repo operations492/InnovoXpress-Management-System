@@ -26,7 +26,6 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 type AddressPart = {
   contactName: string;
   phone: string;
-  email: string;
   line1: string;
   city: string;
   province: string;
@@ -41,7 +40,6 @@ export function hasAddress(v: AddressPart): boolean {
   return Boolean(
     v.contactName ||
       v.phone ||
-      v.email ||
       v.line1 ||
       v.city ||
       v.province ||
@@ -67,11 +65,20 @@ export const clientFormSchema = z
       .regex(CODE_RE, 'Code must be 2-6 letters or digits'),
     contactName: z.string().trim().max(120),
     phone: z.string().trim().max(40),
+    /** MAIN email: where invoices are sent. Required (see below) except for Walk-in. */
     email: z
       .string()
       .trim()
       .max(160)
       .refine((v) => v === '' || EMAIL_RE.test(v), 'Enter a valid email address'),
+    /** Extra invoice recipients, typed as a list separated by commas or new lines. */
+    ccEmails: z
+      .string()
+      .refine(
+        (v) => parseEmails(v).every((e) => EMAIL_RE.test(e)),
+        'One of these is not a valid email address',
+      )
+      .refine((v) => parseEmails(v).length <= 10, 'At most 10 Cc addresses'),
     line1: z.string().trim().max(200),
     city: z.string().trim().max(80),
     province: z.string(),
@@ -83,6 +90,10 @@ export const clientFormSchema = z
     lng: z.number().nullable(),
     instructions: z.string().trim().max(500),
   })
+  .refine((v) => v.email !== '' || v.code.trim().toUpperCase() === 'WLK', {
+    message: 'Main email is required — invoices are sent to it',
+    path: ['email'],
+  })
   .refine((v) => !hasAddress(v) || isCompleteAddress(v), {
     message: 'Once an address is started, line 1, city and a map pin are all required.',
     path: ['line1'],
@@ -90,12 +101,22 @@ export const clientFormSchema = z
 
 export type ClientFormValues = z.infer<typeof clientFormSchema>;
 
+/** "a@x.com, b@y.com" or one per line → ['a@x.com', 'b@y.com'], lower-cased, no repeats. */
+export function parseEmails(text: string): string[] {
+  const list = text
+    .split(/[\s,;]+/)
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return [...new Set(list)];
+}
+
 export const EMPTY_CLIENT_FORM: ClientFormValues = {
   name: '',
   code: '',
   contactName: '',
   phone: '',
   email: '',
+  ccEmails: '',
   line1: '',
   city: '',
   province: '',

@@ -9,13 +9,33 @@
  */
 
 export async function openPdfInTab(load: () => Promise<Blob>): Promise<void> {
-  const url = URL.createObjectURL(await load());
-  const win = window.open(url, '_blank', 'noopener');
-
+  // Open the tab FIRST, synchronously, while still inside the click. A tab opened
+  // after an `await` is no longer tied to the user's gesture, and pop-up blockers
+  // refuse it — which is why printing used to "often" fail.
+  //
+  // No 'noopener' feature here: with it, window.open returns null even when the
+  // tab DID open, which reported a blocked pop-up on every successful print. The
+  // handle is needed to point the tab at the PDF; the opener link is cut by hand.
+  const win = window.open('', '_blank');
   if (!win) {
-    URL.revokeObjectURL(url);
     throw new Error('Your browser blocked the pop-up — allow pop-ups for this site to print');
   }
+  win.opener = null;
+  try {
+    win.document.title = 'Preparing document…';
+    win.document.body.textContent = 'Preparing document…';
+  } catch {
+    /* cosmetic only */
+  }
+
+  let url: string;
+  try {
+    url = URL.createObjectURL(await load());
+  } catch (e) {
+    win.close(); // don't leave an empty tab behind when the PDF could not be made
+    throw e;
+  }
+  win.location.href = url;
 
   // Revoked on a timer rather than immediately: the new tab still has to load it.
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);

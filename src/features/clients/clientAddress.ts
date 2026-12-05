@@ -19,7 +19,8 @@ export function formFromClient(c: Client | null): ClientFormValues {
     code: c.code,
     contactName: a?.contactName ?? '',
     phone: a?.phone ?? '',
-    email: a?.email ?? '',
+    email: c.email ?? '',
+    ccEmails: (c.ccEmails ?? []).join(', '),
     line1: a?.line1 ?? '',
     city: a?.city ?? '',
     province: a?.province ?? '',
@@ -36,7 +37,6 @@ export function addressFromForm(v: ClientFormValues): ClientAddressInput | null 
   return {
     contactName: v.contactName || null,
     phone: v.phone || null,
-    email: v.email || null,
     line1: v.line1,
     city: v.city,
     province: v.province || null,
@@ -61,7 +61,6 @@ export function sameAddress(a: ClientAddressInput | null, b: Client['address']):
     (a.postcode ?? null) === b.postcode &&
     (a.contactName ?? null) === b.contactName &&
     (a.phone ?? null) === b.phone &&
-    (a.email ?? null) === b.email &&
     (a.instructions ?? null) === b.instructions &&
     a.lat === b.lat &&
     a.lng === b.lng

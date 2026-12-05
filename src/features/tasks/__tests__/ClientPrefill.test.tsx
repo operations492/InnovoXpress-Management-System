@@ -35,7 +35,6 @@ const DARAZ: ClientRefDto = {
   address: {
     contactName: null,
     phone: '416 555 0134',
-    email: null,
     line1: '1 Robert Speck Pkwy',
     city: 'Mississauga',
     province: 'ON',

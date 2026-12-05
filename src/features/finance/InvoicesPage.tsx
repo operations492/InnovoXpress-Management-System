@@ -224,6 +224,8 @@ function NewInvoiceModal({
   const [openedAt, setOpenedAt] = useState(() => Date.now());
 
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => api.listClients() });
+  // Whose inbox this invoice will go to, shown as soon as the customer is picked.
+  const pickedClient = (clients.data ?? []).find((c) => c.id === clientId) ?? null;
 
   const dates = useMemo(() => {
     void openedAt; // a dependency only: re-anchors the rolling window per open
@@ -382,6 +384,16 @@ function NewInvoiceModal({
               options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
               style={{ width: 220 }}
             />
+            {pickedClient && (
+              <span
+                className={`max-w-[220px] truncate text-[11px] ${pickedClient.email ? 'text-muted-foreground' : 'text-warning'}`}
+                title={[pickedClient.email, ...pickedClient.ccEmails].filter(Boolean).join(', ')}
+              >
+                {pickedClient.email
+                  ? `Sends to ${pickedClient.email}${pickedClient.ccEmails.length ? ` + ${pickedClient.ccEmails.length} cc` : ''}`
+                  : 'No main email — add one on the Clients page'}
+              </span>
+            )}
           </label>
 
           <label className="flex flex-col gap-1">

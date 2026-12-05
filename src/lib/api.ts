@@ -144,7 +144,6 @@ export interface ClientDto {
 export interface ClientAddressDto {
   contactName: string | null;
   phone: string | null;
-  email: string | null;
   line1: string;
   city: string;
   province: string | null;
@@ -176,6 +175,10 @@ export interface ClientRecordDto {
   name: string;
   code: string;
   active: boolean;
+  /** MAIN email: invoices are sent To this address by default. */
+  email: string | null;
+  /** Extra invoice recipients, filled into Cc when an invoice is sent. */
+  ccEmails: string[];
   address: ClientAddressDto | null;
   /** Orders referencing it. Zero means Delete is allowed; otherwise deactivate. */
   usageCount: number;
@@ -187,7 +190,6 @@ export interface ClientRecordDto {
 export interface ClientAddressInput {
   contactName?: string | null;
   phone?: string | null;
-  email?: string | null;
   line1: string;
   city: string;
   province?: string | null;
@@ -200,6 +202,8 @@ export interface ClientAddressInput {
 export interface CreateClientPayload {
   name: string;
   code: string;
+  email?: string | null;
+  ccEmails?: string[];
   address?: ClientAddressInput | null;
 }
 
@@ -208,6 +212,8 @@ export interface UpdateClientPayload {
   name?: string;
   code?: string;
   active?: boolean;
+  email?: string | null;
+  ccEmails?: string[];
   address?: ClientAddressInput | null;
 }
 
@@ -1598,7 +1604,15 @@ export interface InvoiceDto {
   number: string;
   client: ClientDto;
   /** `email` is the customer's saved address; it pre-fills Send invoice. */
-  billTo: { name: string; email: string | null; line1: string | null; cityLine: string };
+  billTo: {
+    name: string;
+    /** The customer's main email: the default To. */
+    email: string | null;
+    /** The customer's saved Cc list. */
+    ccEmails: string[];
+    line1: string | null;
+    cityLine: string;
+  };
   invoiceDate: string;
   dueDate: string;
   status: InvoiceStatusDto;
