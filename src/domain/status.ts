@@ -142,6 +142,14 @@ export function isTerminal(status: TaskStatus): boolean {
   return Object.keys(TRANSITIONS[status] ?? {}).length === 0;
 }
 
+/**
+ * A driver can be given or swapped only before the run starts — the same rule the
+ * server enforces in assignDriver, which refuses every later status.
+ */
+export function canAssignDriver(status: TaskStatus): boolean {
+  return status === 'UNASSIGNED' || status === 'ASSIGNED';
+}
+
 /** The order can still be edited before it physically moves. */
 export function isEditable(status: TaskStatus): boolean {
   return status === 'UNASSIGNED' || status === 'ASSIGNED';

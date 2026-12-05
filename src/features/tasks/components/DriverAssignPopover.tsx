@@ -37,6 +37,12 @@ interface DriverAssignPopoverProps {
   onAssign: (driverId: string) => void;
   /** True while the assign request is in flight. */
   pending?: boolean;
+  /**
+   * Why this order can no longer take a driver (it has started moving). The picker
+   * still opens so the roster can be looked at, but nothing can be assigned, and
+   * no paid drive-time ranking is fetched for it.
+   */
+  lockedReason?: string | null;
 }
 
 /** One list row, whichever source it came from. */
@@ -62,6 +68,7 @@ export function DriverAssignPopover({
   currentDriverId,
   pending,
   onAssign,
+  lockedReason,
 }: DriverAssignPopoverProps) {
   const roster = useDrivers();
   const [pick, setPick] = useState<string | null>(null);
@@ -70,7 +77,7 @@ export function DriverAssignPopover({
   // the map switch off — but assigning them is now a real operation, served by
   // /assign-bulk with per-order results.
   const bulk = taskCount > 1;
-  const single = !bulk && !!consignmentId;
+  const single = !bulk && !!consignmentId && !lockedReason;
 
   // Hooks run unconditionally and gate internally — a conditional call would change
   // the hook count between renders.
@@ -154,7 +161,7 @@ export function DriverAssignPopover({
 
   const maxLoad = Math.max(1, ...rows.map((r) => r.load));
   const selectedRow = rows.find((r) => r.id === pick) ?? null;
-  const canAct = !!pick && !selectedRow?.offShift;
+  const canAct = !lockedReason && !!pick && !selectedRow?.offShift;
   const showMap = single && !!nearest.meta;
 
   return (
@@ -193,6 +200,12 @@ export function DriverAssignPopover({
           </span>
         )}
       </div>
+
+      {lockedReason && (
+        <p role="status" className="mb-3 rounded-md bg-warning/5 px-3 py-2.5 text-xs text-warning">
+          {lockedReason}
+        </p>
+      )}
 
       {bulk && (
         <p className="mb-3 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">

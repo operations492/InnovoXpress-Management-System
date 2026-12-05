@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
-import { TASK_TABS, TAB_LABELS } from '@/domain/status';
+import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { TaskItem } from '@/domain/types';
@@ -124,6 +124,12 @@ export function TasksPage() {
   const currentDriverId = assignTask?.driverAssigned
     ? (drivers.find((d) => d.name === assignTask.driver)?.id ?? null)
     : null;
+  // The picker still opens on a moving order, but cannot assign: the server would
+  // refuse anyway, and saying why up front beats an error after the click.
+  const assignLocked =
+    assignTask && !canAssignDriver(assignTask.status)
+      ? `This order is ${statusLabel(assignTask.status)}, so its driver can no longer be changed. A driver can be assigned or swapped only while the order is Unassigned or Assigned.`
+      : null;
   const doAssign = (driverId: string) => {
     const ids = assignTaskId ? [assignTaskId] : selection.selected;
     actions.assign(ids, driverId);
@@ -236,6 +242,7 @@ export function TasksPage() {
         currentDriverId={currentDriverId}
         onAssign={doAssign}
         pending={assigning}
+        lockedReason={assignLocked}
       />
       <ChangeStatusModal open={!!statusId} task={statusTask} onClose={() => setStatusId(null)} onSave={doChangeStatus} />
       <TaskCardModal
