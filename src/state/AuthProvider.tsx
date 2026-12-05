@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { api } from '@/lib/api';
 import type { MeDto } from '@/lib/api';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { setBusinessTimeZone } from '@/domain/businessTime';
 
 /**
  * Who is using the console.
@@ -51,7 +52,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
     try {
-      const { user: me } = await api.me();
+      const { user: me, timeZone } = await api.me();
+      // Before any store mounts, so every time the console renders is already
+      // in the business's zone rather than this computer's.
+      setBusinessTimeZone(timeZone);
       setUser(me);
       return me;
     } catch {

@@ -1,5 +1,6 @@
 import { useMap } from 'react-leaflet';
 import { Avatar, Badge, Button, Icon, IconButton, StatusChip } from '@/ui';
+import { formatInZone } from '@/domain/businessTime';
 import type { TaskStatus } from '@/domain/status';
 import { isEditable } from '@/domain/status';
 import type { MapPinDto } from '@/lib/api';
@@ -26,12 +27,16 @@ interface TaskWidgetProps {
 
 function timeWindow(pickupAfter: string | null, deliverBefore: string | null): string {
   const fmt = (iso: string) =>
-    new Date(iso).toLocaleString([], {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    formatInZone(
+      iso,
+      {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      },
+      [],
+    );
 
   if (pickupAfter && deliverBefore) return `${fmt(pickupAfter)} – ${fmt(deliverBefore)}`;
   if (deliverBefore) return `By ${fmt(deliverBefore)}`;

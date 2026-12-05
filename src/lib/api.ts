@@ -1123,7 +1123,8 @@ export const api = {
   clearRoute: (driverId: string) => del<{ cleared: boolean }>(`/api/routes/driver/${driverId}`),
 
   /** Who am I — role and active flag come from our database, not the token. */
-  me: () => get<{ user: MeDto }>('/api/auth/me'),
+  /** `timeZone` is the business's IANA zone (BUSINESS_TIME_ZONE on the server). */
+  me: () => get<{ user: MeDto; timeZone?: string }>('/api/auth/me'),
 
   /* ---------------------------------------------------------------- users */
   // Every one of these is admin-only server-side. An operator gets a 403 even
@@ -1687,6 +1688,8 @@ export interface RateCardDto {
   memo: string | null;
   /** A percentage, 50 meaning 50%. Charged on the base price, never on extras. */
   levyPct: number;
+  /** This customer's After hours windows. A null pair uses the service's own hours. */
+  hours: ServiceHoursDto;
   rateCount: number;
   createdAt: string;
   updatedAt: string;
@@ -1788,6 +1791,8 @@ export interface UpdateRateCardPayload {
   memo?: string | null;
   active?: boolean;
   levyPct?: number;
+  /** Replaced wholesale; a null window (or null) falls back to the standard hours. */
+  hours?: ServiceHoursDto | null;
 }
 
 export interface PutRouteRatePayload {

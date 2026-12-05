@@ -16,6 +16,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button, Checkbox, Icon, Input, Select } from '@/ui';
 import { api, type RateCardQuoteDto } from '@/lib/api';
 import { printReceipt, receiptHtml, type ReceiptMeta } from './rateCardReceipt';
+import { businessTodayISO } from '@/domain/businessTime';
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Unknown error';
@@ -24,7 +25,7 @@ function reason(e: unknown): string {
 const money = (n: number) =>
   n.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => businessTodayISO();
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (

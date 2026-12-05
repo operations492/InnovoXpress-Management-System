@@ -3,6 +3,7 @@
 import { Icon, IconButton } from '@/ui';
 import { cn } from '@/lib/utils';
 import { addDays, startOfDay, toISO } from '@/domain/format';
+import { businessNow } from '@/domain/businessTime';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -29,7 +30,7 @@ export function CalendarMonth({ monthDate, from, to, onPrev, onNext, onSelect, m
   const first = startOfDay(new Date(monthDate.getFullYear(), monthDate.getMonth(), 1));
   const gridStart = addDays(first, -first.getDay());
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
-  const todayISO = toISO(new Date());
+  const todayISO = toISO(businessNow());
 
   return (
     <div className="w-[280px]">

@@ -5,6 +5,7 @@ import { Button, Checkbox, Icon, Input, Modal, Select, Switch, Textarea } from '
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type InvoiceDetailDto, type InvoiceStatusDto } from '@/lib/api';
+import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
 
@@ -19,7 +20,10 @@ import { InvoicePricePanel } from './components/InvoicePricePanel';
  */
 
 const money = (n: number) => `$${n.toFixed(2)}`;
+/** A calendar day (invoiceDate, dueDate): the stored day, as-is. */
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
+/** A moment (approvedAt, sentAt, deliveredAt): the business-zone day it fell on. */
+const momentDay = (iso: string | null) => (iso ? businessDate(iso) : '—');
 
 const GRID = 'grid grid-cols-[104px_84px_1fr_52px_84px_84px_84px_90px] gap-2 items-center';
 
@@ -260,7 +264,9 @@ export function InvoiceDetailPage() {
           <Fact
             label="Approved by"
             value={
-              inv.approvedBy ? `${inv.approvedBy.email} · ${day(inv.approvedAt)}` : 'Not approved'
+              inv.approvedBy
+                ? `${inv.approvedBy.email} · ${momentDay(inv.approvedAt)}`
+                : 'Not approved'
             }
           />
           <Fact
@@ -268,7 +274,7 @@ export function InvoiceDetailPage() {
             value={
               inv.sends.length === 0
                 ? 'Not sent'
-                : `${inv.sends[0].to.join(', ')} · ${day(inv.sends[0].sentAt)}${
+                : `${inv.sends[0].to.join(', ')} · ${momentDay(inv.sends[0].sentAt)}${
                     inv.sends.length > 1 ? ` (${inv.sends.length} sends)` : ''
                   }`
             }
@@ -363,7 +369,7 @@ export function InvoiceDetailPage() {
                     {l.consignment.orderNo}
                   </span>
                   <span className="font-mono text-muted-foreground">
-                    {day(l.consignment.deliveredAt)}
+                    {momentDay(l.consignment.deliveredAt)}
                   </span>
                   <span className="min-w-0 truncate">
                     {l.consignment.receiver.name}
@@ -585,7 +591,7 @@ function SendInvoiceModal({
             <span className="font-medium text-foreground">Sent before:</span>
             {inv.sends.slice(0, 3).map((s) => (
               <div key={s.id}>
-                {s.sentAt.slice(0, 10)} to {s.to.join(', ')}
+                {businessDate(s.sentAt)} to {s.to.join(', ')}
                 {s.cc.length ? ` (cc ${s.cc.join(', ')})` : ''} by {s.sentBy}
               </div>
             ))}
@@ -797,7 +803,7 @@ function AddJobsModal({
                   }
                 />
                 <span className="font-mono font-medium">{j.orderNo}</span>
-                <span className="font-mono text-muted-foreground">{day(j.deliveredAt)}</span>
+                <span className="font-mono text-muted-foreground">{momentDay(j.deliveredAt)}</span>
                 <span className="min-w-0 truncate">
                   {j.receiverName} <span className="text-muted-foreground">{j.receiverCity}</span>
                   {j.rateCardId === null && (

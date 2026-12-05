@@ -13,7 +13,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Icon, Input, Modal, Select, Switch, Textarea } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
-import { api, type RateCardDto } from '@/lib/api';
+import { api, type RateCardDto, type ServiceHoursDto } from '@/lib/api';
+import { ADDITIONAL_SERVICES_KEY } from '@/store/AdditionalServicesProvider';
+import { businessTodayISO, zonedParts } from '@/domain/businessTime';
+import { Window, hoursProblem, summariseHours } from './components/ServiceHoursModal';
 
 const GRID = 'grid grid-cols-[1fr_1fr_170px] gap-2';
 
@@ -34,8 +37,8 @@ export function RateCardsPage() {
     name: '',
     clientId: '',
     zoneListId: '',
-    validFrom: day(new Date().toISOString()),
-    validTo: `${new Date().getFullYear() + 1}-12-31`,
+    validFrom: businessTodayISO(),
+    validTo: `${zonedParts(new Date()).year + 1}-12-31`,
   });
 
   const cards = useQuery({
@@ -293,10 +296,22 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
   const [validTo, setValidTo] = useState(card ? day(card.validTo) : '');
   const [zoneListId, setZoneListId] = useState(card?.zoneList.id ?? '');
   const [levyPct, setLevyPct] = useState(String(card?.levyPct ?? 0));
+  const [hours, setHours] = useState<ServiceHoursDto>(
+    card?.hours ?? { weekdayFrom: null, weekdayTo: null, weekendFrom: null, weekendTo: null },
+  );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const hoursError = hoursProblem(hours);
 
   // Same query key as the page above, so this costs no extra request.
   const zoneLists = useQuery({ queryKey: ['zoneLists'], queryFn: () => api.listZoneLists() });
+  // Same key as the Additional services screen. Only read to show the standard
+  // hours a blank window falls back to.
+  const services = useQuery({
+    queryKey: ADDITIONAL_SERVICES_KEY,
+    queryFn: () => api.listAdditionalServices({ includeInactive: true }),
+    staleTime: 60_000,
+  });
+  const afterHours = (services.data ?? []).find((s) => s.trigger === 'AFTER_HOURS' && s.active);
 
   const save = useMutation({
     mutationFn: () =>
@@ -308,6 +323,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
         validTo,
         zoneListId,
         levyPct: Number(levyPct) || 0,
+        hours,
       }),
     onSuccess: onSaved,
     onError: (e) => flash(reason(e)),
@@ -419,6 +435,29 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
             </span>
           </label>
 
+          <div className="flex flex-col gap-3 rounded-md border border-border px-3 py-2.5">
+            <div className="flex flex-col">
+              <span className="text-sm font-medium text-foreground">After hours: business hours</span>
+              <span className="text-xs text-muted-foreground">
+                This customer&apos;s working hours. Leave a window blank to use the standard
+                hours{afterHours ? ` (${summariseHours(afterHours.hours)})` : ''}.
+              </span>
+            </div>
+            <Window
+              label="Monday to Friday"
+              from={hours.weekdayFrom}
+              to={hours.weekdayTo}
+              onChange={(weekdayFrom, weekdayTo) => setHours((h) => ({ ...h, weekdayFrom, weekdayTo }))}
+            />
+            <Window
+              label="Saturday and Sunday"
+              from={hours.weekendFrom}
+              to={hours.weekendTo}
+              onChange={(weekendFrom, weekendTo) => setHours((h) => ({ ...h, weekendFrom, weekendTo }))}
+            />
+            {hoursError && <span className="text-xs text-destructive">{hoursError}</span>}
+          </div>
+
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
             <span className="flex flex-col">
               <span className="text-sm font-medium text-foreground">Enable rate</span>
@@ -482,7 +521,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
           variant="primary"
           size="sm"
           onClick={() => save.mutate()}
-          disabled={!name.trim() || save.isPending}
+          disabled={!name.trim() || hoursError !== null || save.isPending}
         >
           Update
         </Button>

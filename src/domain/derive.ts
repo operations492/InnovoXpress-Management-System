@@ -6,6 +6,7 @@
 import type { Driver, Task, TaskItem } from './types';
 import type { TaskTab } from './status';
 import { addDays, startOfDay, timeOfDayMinutes, toISO } from './format';
+import { businessNow } from './businessTime';
 
 export interface TaskFilters {
   tab: TaskTab;
@@ -48,7 +49,7 @@ function dateOnlyISO(full: string): string | null {
 /** Resolve a preset key to an ISO [from,to] range (null bound = open-ended). */
 export function presetRange(
   key: string,
-  today: Date = new Date(),
+  today: Date = businessNow(),
 ): { from: string | null; to: string | null } {
   const t = startOfDay(today);
   switch (key) {

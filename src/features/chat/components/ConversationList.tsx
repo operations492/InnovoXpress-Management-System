@@ -1,5 +1,6 @@
 import { Avatar, Icon, IconButton } from '@/ui';
 import type { ChatConversationListItemDto } from '@/lib/api';
+import { businessDate, businessTimeZone } from '@/domain/businessTime';
 
 interface Props {
   conversations: ChatConversationListItemDto[];
@@ -12,10 +13,10 @@ interface Props {
 function timeLabel(iso: string | null): string {
   if (!iso) return '';
   const at = new Date(iso);
-  const sameDay = new Date().toDateString() === at.toDateString();
+  const sameDay = businessDate(new Date()) === businessDate(at);
   return sameDay
-    ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : at.toLocaleDateString([], { day: '2-digit', month: 'short' });
+    ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: businessTimeZone() })
+    : at.toLocaleDateString([], { day: '2-digit', month: 'short', timeZone: businessTimeZone() });
 }
 
 export function ConversationList({ conversations, activeId, loading, onSelect, onNew }: Props) {

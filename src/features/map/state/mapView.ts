@@ -1,3 +1,4 @@
+import { businessDate, zonedParts } from '@/domain/businessTime';
 import type { TaskStatus } from '@/domain/status';
 import type { MapDriverDto, MapPinDto } from '@/lib/api';
 
@@ -290,18 +291,24 @@ function matchesQuery(pin: MapPinDto, needle: string): boolean {
   );
 }
 
-/** Minutes past midnight, or null when the timestamp is absent or unparseable. */
+/**
+ * Minutes past midnight in the BUSINESS zone, or null when the timestamp is
+ * absent or unparseable. Never the browser's zone: an operator abroad must see
+ * the same "after 17:00" set as one in the office.
+ */
 function timeOfDayMinutes(iso: string | null): number | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.getHours() * 60 + d.getMinutes();
+  const p = zonedParts(d);
+  return p.hour * 60 + p.minute;
 }
 
+/** The business day a moment falls on — not its UTC day — so this agrees with the tasks page. */
 function dateOnlyISO(iso: string | null): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return Number.isNaN(d.getTime()) ? null : businessDate(d);
 }
 
 /**

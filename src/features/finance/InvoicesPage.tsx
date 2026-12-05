@@ -5,6 +5,7 @@ import { Button, Checkbox, Icon, Input, Modal, Select } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type InvoiceStatusDto, type InvoiceableJobDto } from '@/lib/api';
+import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 
 /*
@@ -424,7 +425,7 @@ function JobPicker({
             />
             <span className="font-mono font-medium text-foreground">{j.orderNo}</span>
             <span className="font-mono text-muted-foreground">
-              {j.deliveredAt ? day(j.deliveredAt) : '—'}
+              {j.deliveredAt ? businessDate(j.deliveredAt) : '—'}
             </span>
             <span className="min-w-0 truncate">
               {j.receiverName}

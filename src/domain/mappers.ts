@@ -16,41 +16,51 @@ import type { HistoryEvent, Task, TaskItem, TaskPriority, TaskType } from './typ
 import type { TaskStatus } from './status';
 import { NO_CLIENT, type TaskFormValues } from './schemas';
 import { cubicOf } from './derive';
-import { toISO } from './format';
+import { wallToMoment, zonedParts } from './businessTime';
 
 /* ------------------------------------------------------------------ date/time */
 
+// Every stamp below is read in the BUSINESS time zone, never the browser's: an
+// operator in another zone must see the same "11:15 AM" the driver works to.
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function clockOf(d: Date): string {
-  const minutes = d.getMinutes();
-  const ampm = d.getHours() >= 12 ? 'PM' : 'AM';
-  const hour12 = d.getHours() % 12 || 12;
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+function clockOf(p: { hour: number; minute: number }): string {
+  const minutes = p.minute;
+  const ampm = p.hour >= 12 ? 'PM' : 'AM';
+  const hour12 = p.hour % 12 || 12;
   return `${hour12}:${minutes < 10 ? `0${minutes}` : minutes} ${ampm}`;
 }
 
 /** "Jun 26 11:15 AM" — the compact form shown in table cells. */
 function shortStamp(iso: string | null): string {
   if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${MONTHS[d.getMonth()]} ${d.getDate()} ${clockOf(d)}`;
+  if (Number.isNaN(new Date(iso).getTime())) return '';
+  const p = zonedParts(iso);
+  return `${MONTHS[p.month - 1]} ${p.day} ${clockOf(p)}`;
 }
 
 /** "2026-06-26 11:15 AM" — the form the date and time filters parse. */
 function fullStamp(iso: string | null): string {
   if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${toISO(d)} ${clockOf(d)}`;
+  if (Number.isNaN(new Date(iso).getTime())) return '';
+  const p = zonedParts(iso);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${clockOf(p)}`;
 }
 
-/** Back to an ISO instant for the API. Accepts what fullStamp produces. */
+/**
+ * Back to an ISO instant for the API. Accepts what fullStamp produces — a
+ * business wall clock — and passes a full ISO moment (Z or offset) through.
+ */
 function toIsoOrUndefined(display: string): string | undefined {
   const v = display.trim();
   if (!v) return undefined;
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (/T.*(Z|[+-]\d\d:?\d\d)$/.test(v)) return d.toISOString();
+  return wallToMoment(d).toISOString();
 }
 
 /* -------------------------------------------------------------------- enums */

@@ -14,6 +14,7 @@
  * browser.
  */
 import { z } from 'zod';
+import { businessNow } from './businessTime';
 
 export const taskTypeEnum = z.enum(['Delivery', 'Pickup', 'Pickup & Delivery']);
 export const priorityEnum = z.enum(['Normal', 'High', 'Low']);
@@ -49,7 +50,7 @@ const HOUR = 3_600_000;
  * a fresh call over it when they open a form: `{ ...EMPTY_TASK_FORM, ...defaultWindows() }`.
  */
 export function defaultWindows() {
-  const start = new Date();
+  const start = businessNow();
   const stamp = (ms: number) => {
     const d = new Date(ms);
     const minutes = d.getMinutes();

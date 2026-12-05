@@ -1,5 +1,6 @@
 import { Avatar, Checkbox, Icon, IconButton } from '@/ui';
 import type { MapPinDto } from '@/lib/api';
+import { formatInZone } from '@/domain/businessTime';
 import { endAddress, type PlotEnd } from '../state/mapView';
 
 interface TaskRowProps {
@@ -28,12 +29,16 @@ interface TaskRowProps {
 function timeLabel(pin: MapPinDto): string {
   const iso = pin.deliverBefore ?? pin.pickupAfter;
   if (!iso) return '';
-  return new Date(iso).toLocaleString([], {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatInZone(
+    iso,
+    {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    },
+    [],
+  );
 }
 
 /**

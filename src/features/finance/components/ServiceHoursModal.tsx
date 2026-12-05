@@ -31,7 +31,25 @@ export function summariseHours(h: ServiceHoursDto): string {
 /** An empty time input reads as "", which the API spells null. */
 const clean = (v: string) => (v.trim() === '' ? null : v);
 
-function Window({
+/** Why these hours cannot be saved, or null. Shared with the rate card's own hours. */
+export function hoursProblem(h: ServiceHoursDto): string | null {
+  const pairs: Array<[string, string | null, string | null]> = [
+    ['weekday', h.weekdayFrom, h.weekdayTo],
+    ['weekend', h.weekendFrom, h.weekendTo],
+  ];
+  for (const [which, from, to] of pairs) {
+    if ((from === null) !== (to === null)) {
+      return `Give both ends of the ${which} window, or clear both.`;
+    }
+    // "HH:MM" compares correctly as text, so no parsing is needed here.
+    if (from !== null && to !== null && from >= to) {
+      return `The ${which} window has to end after it starts.`;
+    }
+  }
+  return null;
+}
+
+export function Window({
   label,
   from,
   to,
@@ -71,22 +89,7 @@ export function ServiceHoursModal({
 }) {
   const [draft, setDraft] = useState<ServiceHoursDto>(service.hours ?? EMPTY);
 
-  const problem = (() => {
-    const pairs: Array<[string, string | null, string | null]> = [
-      ['weekday', draft.weekdayFrom, draft.weekdayTo],
-      ['weekend', draft.weekendFrom, draft.weekendTo],
-    ];
-    for (const [which, from, to] of pairs) {
-      if ((from === null) !== (to === null)) {
-        return `Give both ends of the ${which} window, or clear both.`;
-      }
-      // "HH:MM" compares correctly as text, so no parsing is needed here.
-      if (from !== null && to !== null && from >= to) {
-        return `The ${which} window has to end after it starts.`;
-      }
-    }
-    return null;
-  })();
+  const problem = hoursProblem(draft);
 
   return (
     <Modal

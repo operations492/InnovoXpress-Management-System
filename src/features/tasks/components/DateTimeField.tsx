@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Icon, Input, Select } from '@/ui';
 import { cn } from '@/lib/utils';
 import { toISO } from '@/domain/format';
+import { businessNow } from '@/domain/businessTime';
 import { CalendarMonth } from './CalendarMonth';
 
 /**
@@ -85,7 +86,7 @@ export function formatStamp(d: Date): string {
  */
 function parseStamp(value: string): Date {
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? new Date() : d;
+  return Number.isNaN(d.getTime()) ? businessNow() : d;
 }
 
 interface DateTimeFieldProps {
@@ -184,7 +185,7 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
     if (!open) return new Date(0);
 
     const opened = parseStamp(value);
-    const now = new Date();
+    const now = businessNow();
     let base = opened < now ? opened : now;
 
     /*

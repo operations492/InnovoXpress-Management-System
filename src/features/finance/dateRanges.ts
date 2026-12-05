@@ -7,6 +7,9 @@
  * other is how a job quietly fails to be billed.
  */
 
+import { businessNow } from '@/domain/businessTime';
+import { toISO } from '@/domain/format';
+
 export const RANGES = [
   // First, because "bill what we delivered yesterday" is the daily job.
   { value: 'last24', label: 'Last 24 Hours' },
@@ -28,11 +31,15 @@ export const RANGES = [
 
 export type RangeKey = (typeof RANGES)[number]['value'];
 
-/** `YYYY-MM-DD`, local-ish — the form every preset but `last24` sends. */
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+/**
+ * `YYYY-MM-DD` of a wall-clock Date — the form every preset but `last24` sends.
+ * Not `toISOString()`, which would give the UTC day.
+ */
+const iso = (d: Date) => toISO(d);
 
 export function rangeFor(key: RangeKey): { from: string; to: string } {
-  const now = new Date();
+  // The business's wall clock, so every day below is a business calendar day.
+  const now = businessNow();
   const back = (days: number) => {
     const d = new Date(now);
     d.setDate(d.getDate() - days);
@@ -49,8 +56,8 @@ export function rangeFor(key: RangeKey): { from: string; to: string } {
      * the future, so there is nothing to exclude.
      */
     case 'last24': {
-      const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-      return { from: since.toISOString(), to: iso(now) };
+      // A real moment, from the real clock — `now` is wall-clock, not an instant.
+      return { from: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(), to: iso(now) };
     }
     case 'last7':
       return { from: iso(back(7)), to: iso(now) };

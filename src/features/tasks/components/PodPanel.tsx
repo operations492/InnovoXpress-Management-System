@@ -14,6 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, Icon } from '@/ui';
 import { api } from '@/lib/api';
 import type { PodFileDto, PodLegDto } from '@/lib/api';
+import { businessTimeZone, formatInZone } from '@/domain/businessTime';
 
 const LEG_LABEL: Record<PodLegDto['leg'], string> = {
   PICKUP: 'Pickup',
@@ -114,7 +115,7 @@ function LegCard({
         </span>
 
         <span className="font-mono text-xs text-muted-foreground">
-          {new Date(leg.capturedAt).toLocaleString()}
+          {formatInZone(leg.capturedAt)}
         </span>
 
         {leg.capturedByDriver && (
@@ -126,7 +127,10 @@ function LegCard({
 
         {leg.replacedAt && (
           <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
-            File replaced {new Date(leg.replacedAt).toLocaleDateString()}
+            File replaced{' '}
+            {new Date(leg.replacedAt).toLocaleDateString(undefined, {
+              timeZone: businessTimeZone(),
+            })}
           </span>
         )}
       </header>

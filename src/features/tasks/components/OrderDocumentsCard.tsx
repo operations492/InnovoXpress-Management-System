@@ -15,6 +15,7 @@ import { api } from '@/lib/api';
 import type { OrderDocFlags, OrderDocumentDto, OrderDocumentKind } from '@/lib/api';
 import { Button, Card, Checkbox, Icon } from '@/ui';
 import { cn } from '@/lib/utils';
+import { formatInZone } from '@/domain/businessTime';
 
 /** Matches what the API sniffs for. The server decides; this only filters the picker. */
 const ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp';
@@ -61,7 +62,7 @@ function reason(e: unknown, fallback: string) {
 }
 
 function when(iso: string) {
-  return new Date(iso).toLocaleString();
+  return formatInZone(iso);
 }
 
 interface OrderDocumentsCardProps {

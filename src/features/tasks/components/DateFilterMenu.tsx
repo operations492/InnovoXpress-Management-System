@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Button, Icon, Popover } from '@/ui';
 import { cn } from '@/lib/utils';
 import { dateRangeLabel, minutesToLabel } from '@/domain/format';
+import { businessNow } from '@/domain/businessTime';
 import { CalendarMonth } from './CalendarMonth';
 import { TimeRangeSlider } from './TimeRangeSlider';
 
@@ -56,10 +57,10 @@ export function DateFilterMenu({
   align = 'right',
 }: DateFilterMenuProps) {
   const [open, setOpen] = useState(false);
-  const [monthDate, setMonthDate] = useState<Date>(() => parseISO(dateFrom) ?? new Date());
+  const [monthDate, setMonthDate] = useState<Date>(() => parseISO(dateFrom) ?? businessNow());
 
   useEffect(() => {
-    if (open) setMonthDate(parseISO(dateFrom) ?? new Date());
+    if (open) setMonthDate(parseISO(dateFrom) ?? businessNow());
   }, [open, dateFrom]);
 
   const active = dateFilter !== 'all';

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Icon, Input } from '@/ui';
 import { cn } from '@/lib/utils';
+import { zonedParts } from '@/domain/businessTime';
 import type {
   EditInvoiceLinePayload,
   InvoiceLineDto,
@@ -542,12 +543,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-/** `2026-11-04 14:32`, local. A date alone loses the thing being asked about. */
+/** `2026-11-04 14:32`, business time. A date alone loses the thing being asked about. */
 function stamp(iso: string | null): string {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const p = zonedParts(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}`;
 }
 
 function Party({

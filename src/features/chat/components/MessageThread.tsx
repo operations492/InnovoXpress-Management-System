@@ -4,6 +4,7 @@ import { useAuth } from '@/state/AuthProvider';
 import { useChatStore } from '@/store/ChatProvider';
 import { ApiError } from '@/lib/api';
 import type { ChatConversationDto, ChatParticipantDto } from '@/lib/api';
+import { businessTimeZone } from '@/domain/businessTime';
 import { useChatActions } from '../hooks/useChatActions';
 import { useMarkRead, useMessages, useReconcileMessages } from '../hooks/useChatQueries';
 import { AttachmentBubble } from './AttachmentBubble';
@@ -263,6 +264,7 @@ export function MessageThread({
                     {new Date(m.createdAt).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',
+                      timeZone: businessTimeZone(),
                     })}
                   </span>
                 </span>
