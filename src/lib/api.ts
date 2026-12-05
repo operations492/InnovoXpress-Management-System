@@ -959,6 +959,8 @@ export const api = {
       invoiceDate?: string;
       dueDate?: string;
       notes?: string | null;
+      /** This invoice only; null goes back to the customer's saved details. */
+      billTo?: BillToOverrideDto | null;
     },
   ) => patch<InvoiceDetailDto>(`/api/invoices/${id}`, body),
 
@@ -974,6 +976,9 @@ export const api = {
     patch<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}`, body),
   repriceInvoiceLine: (id: string, lineId: string) =>
     post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/reprice`),
+  /** Bill a job's waiting at its pickup or drop-off. Re-prices it if it is on a draft invoice. */
+  setWaitBasis: (consignmentId: string, waitBasis: WaitBasisDto) =>
+    put<SetWaitBasisResultDto>(`/api/invoices/jobs/${consignmentId}/wait-basis`, { waitBasis }),
 
   invoicePdf: (id: string) => getBlob(`/api/invoices/${id}/invoice.pdf`),
 
@@ -1568,6 +1573,16 @@ export interface InvoicedPartyDto {
   postcode: string | null;
 }
 
+/** Which stop a job's waiting time is billed at. Drop-off is the default. */
+export type WaitBasisDto = 'PICKUP' | 'DELIVERY';
+
+export interface SetWaitBasisResultDto {
+  consignmentId: string;
+  waitBasis: WaitBasisDto;
+  /** The re-priced invoice when the job is on one; null when it is not yet invoiced. */
+  invoice: InvoiceDetailDto | null;
+}
+
 export interface InvoiceLineDto {
   id: string;
   consignment: {
@@ -1577,6 +1592,7 @@ export interface InvoiceLineDto {
     status: string;
     deliveredAt: string | null;
     pickedUpAt: string | null;
+    waitBasis: WaitBasisDto;
     date: string;
     sender: InvoicedPartyDto;
     receiver: InvoicedPartyDto;
@@ -1587,7 +1603,11 @@ export interface InvoiceLineDto {
   rateCardId: string | null;
   levyPct: number;
   distanceKm: number | null;
+  /** The billed wait (at the stop `consignment.waitBasis` names), frozen on the line. */
   waitMinutes: number | null;
+  /** Both stops' waits, live, so the switch shows what each choice would bill. */
+  pickupWaitMinutes: number | null;
+  deliveryWaitMinutes: number | null;
   baseAmount: number;
   serviceAmount: number;
   levyAmount: number;
@@ -1597,6 +1617,18 @@ export interface InvoiceLineDto {
   /** True once someone overrode an amount. Reprice clears it. */
   edited: boolean;
   priceLines: InvoicePriceLineDto[];
+}
+
+/** A Bill To for one invoice (a cash sale, or "bill head office this time"). */
+export interface BillToOverrideDto {
+  name: string;
+  line1: string | null;
+  line2: string | null;
+  city: string | null;
+  province: string | null;
+  postcode: string | null;
+  /** Pre-fills To when sending, instead of the customer's main email. */
+  email: string | null;
 }
 
 export interface InvoiceDto {
@@ -1611,8 +1643,11 @@ export interface InvoiceDto {
     /** The customer's saved Cc list. */
     ccEmails: string[];
     line1: string | null;
+    line2: string | null;
     cityLine: string;
   };
+  /** Typed for this invoice only; null when the customer's saved details print. */
+  billToOverride: BillToOverrideDto | null;
   invoiceDate: string;
   dueDate: string;
   status: InvoiceStatusDto;
@@ -1667,6 +1702,9 @@ export interface InvoiceableJobDto {
   receiverCity: string;
   qty: number;
   weightLb: number;
+  waitBasis: WaitBasisDto;
+  pickupWaitMinutes: number | null;
+  deliveryWaitMinutes: number | null;
   levyPct: number;
   distanceKm: number | null;
   waitMinutes: number | null;
@@ -1690,6 +1728,9 @@ export type InvoiceCandidateDto = Pick<
   | 'receiverCity'
   | 'qty'
   | 'weightLb'
+  | 'waitBasis'
+  | 'pickupWaitMinutes'
+  | 'deliveryWaitMinutes'
 >;
 
 export interface InvoiceCandidatesDto {

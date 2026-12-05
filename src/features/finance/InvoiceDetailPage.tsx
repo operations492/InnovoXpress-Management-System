@@ -8,7 +8,10 @@ import { api, type InvoiceDetailDto, type InvoiceStatusDto } from '@/lib/api';
 import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
+import { BillToModal } from './components/BillToModal';
 import { useJobPricing } from './hooks/useJobPricing';
+import { useSetWaitBasis } from './hooks/useSetWaitBasis';
+import { WaitBasisSwitch } from './components/WaitBasisSwitch';
 
 /*
  * One invoice: its header, the jobs on it, and the money of whichever job is
@@ -43,6 +46,7 @@ export function InvoiceDetailPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [sending, setSending] = useState(false);
+  const [billToOpen, setBillToOpen] = useState(false);
 
   const invoice = useQuery({
     queryKey: ['invoice', invoiceId],
@@ -80,6 +84,19 @@ export function InvoiceDetailPage() {
    * date at once, so there is no half-typed state to protect against, and a
    * button would only be one more way to lose the edit by navigating away.
    */
+  const setBillTo = useMutation({
+    mutationFn: (billTo: Parameters<typeof api.updateInvoice>[1]['billTo']) =>
+      api.updateInvoice(invoiceId, { billTo }),
+    onSuccess: (r) => {
+      setBillToOpen(false);
+      landed(
+        r,
+        r.billToOverride ? 'Bill To overridden for this invoice' : 'Back to the customer’s details',
+      );
+    },
+    onError: failed,
+  });
+
   const setDates = useMutation({
     mutationFn: (body: { invoiceDate?: string; dueDate?: string }) =>
       api.updateInvoice(invoiceId, body),
@@ -109,6 +126,21 @@ export function InvoiceDetailPage() {
   const reprice = useMutation({
     mutationFn: (lineId: string) => api.repriceInvoiceLine(invoiceId, lineId),
     onSuccess: (r) => landed(r, 'Re-priced from the rate card'),
+    onError: failed,
+  });
+
+  // On the invoice: the server re-prices the line and returns the invoice.
+  const waitBasis = useMutation({
+    mutationFn: (v: { consignmentId: string; basis: 'PICKUP' | 'DELIVERY' }) =>
+      api.setWaitBasis(v.consignmentId, v.basis),
+    onSuccess: (r) => {
+      if (r.invoice) {
+        landed(
+          r.invoice,
+          r.waitBasis === 'PICKUP' ? 'Waiting now billed at pickup' : 'Waiting now billed at drop-off',
+        );
+      }
+    },
     onError: failed,
   });
 
@@ -150,7 +182,11 @@ export function InvoiceDetailPage() {
   });
 
   const busy =
-    editLine.isPending || reprice.isPending || removeLine.isPending || setStatus.isPending;
+    editLine.isPending ||
+    reprice.isPending ||
+    removeLine.isPending ||
+    setStatus.isPending ||
+    waitBasis.isPending;
 
   if (invoice.isPending) {
     return <p className="p-6 text-[12px] text-muted-foreground">Loading…</p>;
@@ -252,6 +288,35 @@ export function InvoiceDetailPage() {
       <div className="grid gap-3 px-4 pb-3 lg:grid-cols-3">
         <Panel title="Invoice info">
           <Fact label="Customer" value={`${inv.client.name} (${inv.client.code})`} />
+          <div className="flex items-start justify-between gap-2 text-[11px]">
+            <span className="shrink-0 text-muted-foreground">Bill to</span>
+            <span className="flex min-w-0 flex-col items-end text-right">
+              <span className="flex items-center gap-1.5">
+                {inv.billToOverride && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                    Override
+                  </span>
+                )}
+                <span className="truncate font-medium">{inv.billTo.name}</span>
+              </span>
+              {[inv.billTo.line1, inv.billTo.line2, inv.billTo.cityLine]
+                .filter(Boolean)
+                .map((l) => (
+                  <span key={l} className="truncate text-muted-foreground">
+                    {l}
+                  </span>
+                ))}
+              {!locked && (
+                <button
+                  type="button"
+                  onClick={() => setBillToOpen(true)}
+                  className="mt-0.5 text-[10px] text-primary underline-offset-2 hover:underline"
+                >
+                  {inv.billToOverride ? 'Edit override' : 'Override'}
+                </button>
+              )}
+            </span>
+          </div>
           <Fact label="Invoice number" value={inv.number} mono />
           <DateFact
             label="Invoice date"
@@ -423,6 +488,9 @@ export function InvoiceDetailPage() {
                 canRemove={open}
                 onSave={(body) => editLine.mutate({ lineId: line.id, body })}
                 onReprice={() => reprice.mutate(line.id)}
+                onWaitBasis={(basis) =>
+                  waitBasis.mutate({ consignmentId: line.consignment.id, basis })
+                }
                 onRemove={() => removeLine.mutate(line.id)}
               />
             ) : (
@@ -446,6 +514,15 @@ export function InvoiceDetailPage() {
         busy={addLines.isPending}
         onClose={() => setAdding(false)}
         onAdd={(ids) => addLines.mutate(ids)}
+      />
+
+      <BillToModal
+        open={billToOpen}
+        customerName={inv.client.name}
+        override={inv.billToOverride}
+        busy={setBillTo.isPending}
+        onClose={() => setBillToOpen(false)}
+        onSave={(billTo) => setBillTo.mutate(billTo)}
       />
 
       <SendInvoiceModal
@@ -729,6 +806,7 @@ function AddJobsModal({
   // Listing is free; pricing a job is a paid lookup, so only ticked jobs are
   // priced — at this invoice's own tax rate.
   const pricing = useJobPricing({ clientId, invoiceId, picked, setPicked, enabled: open });
+  const setWait = useSetWaitBasis(pricing.forget);
   const resetPricing = pricing.reset;
 
   // A clean start on every opening. The modal stays mounted, so last time's
@@ -958,6 +1036,18 @@ function AddJobsModal({
                           {priced.warnings.join(' · ')}
                         </span>
                       ) : null}
+                      <WaitBasisSwitch
+                        className="mt-0.5"
+                        value={
+                          setWait.isPending && setWait.variables?.id === id
+                            ? setWait.variables.basis
+                            : j.waitBasis
+                        }
+                        pickupMinutes={j.pickupWaitMinutes}
+                        deliveryMinutes={j.deliveryWaitMinutes}
+                        disabled={gone || setWait.isPending}
+                        onChange={(basis) => setWait.mutate({ id, basis })}
+                      />
                     </span>
                     <span className="text-right font-mono">
                       {gone ? (

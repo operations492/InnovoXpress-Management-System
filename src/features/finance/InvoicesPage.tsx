@@ -8,6 +8,8 @@ import { api, type InvoiceCandidateDto, type InvoiceStatusDto } from '@/lib/api'
 import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { useJobPricing, type JobPricing } from './hooks/useJobPricing';
+import { useSetWaitBasis } from './hooks/useSetWaitBasis';
+import { WaitBasisSwitch } from './components/WaitBasisSwitch';
 
 /*
  * Every customer invoice, and the button that makes one.
@@ -506,6 +508,7 @@ function JobPicker({
     pricing.prices.get(id)?.ok === false || pricing.unavailable.has(id);
   const selectable = jobs.filter((j) => !isBad(j.consignmentId));
   const bad = jobs.length - selectable.length;
+  const setWait = useSetWaitBasis(pricing.forget);
   const allOn = selectable.length > 0 && selectable.every((j) => picked.has(j.consignmentId));
 
   if (jobs.length === 0) {
@@ -579,6 +582,18 @@ function JobPicker({
                     {priced.warnings.join(' · ')}
                   </span>
                 ) : null}
+                <WaitBasisSwitch
+                  className="mt-0.5"
+                  value={
+                    setWait.isPending && setWait.variables?.id === id
+                      ? setWait.variables.basis
+                      : j.waitBasis
+                  }
+                  pickupMinutes={j.pickupWaitMinutes}
+                  deliveryMinutes={j.deliveryWaitMinutes}
+                  disabled={gone || setWait.isPending}
+                  onChange={(basis) => setWait.mutate({ id, basis })}
+                />
               </span>
               <span className="text-right font-mono">{j.qty}</span>
               <span className="flex flex-col items-end font-mono">

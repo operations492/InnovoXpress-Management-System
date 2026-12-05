@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Icon, Input } from '@/ui';
+import { WaitBasisSwitch } from './WaitBasisSwitch';
 import { cn } from '@/lib/utils';
 import { zonedParts } from '@/domain/businessTime';
 import type {
@@ -7,6 +8,7 @@ import type {
   InvoiceLineDto,
   InvoicePriceLineDto,
   PriceLineKindDto,
+  WaitBasisDto,
 } from '@/lib/api';
 
 /*
@@ -86,6 +88,8 @@ export interface InvoicePricePanelProps {
   busy: boolean;
   onSave: (body: EditInvoiceLinePayload) => void;
   onReprice: () => void;
+  /** Bill this job's waiting at its pickup or drop-off; the server re-prices the line. */
+  onWaitBasis: (basis: WaitBasisDto) => void;
   onRemove: () => void;
   /** Absent when the invoice is closed — jobs may not leave a closed invoice. */
   canRemove: boolean;
@@ -97,6 +101,7 @@ export function InvoicePricePanel({
   busy,
   onSave,
   onReprice,
+  onWaitBasis,
   onRemove,
   canRemove,
 }: InvoicePricePanelProps) {
@@ -430,10 +435,32 @@ export function InvoicePricePanel({
           <Fact label="Delivered" value={stamp(line.consignment.deliveredAt)} />
           <Fact label="Distance" value={line.distanceKm == null ? '—' : `${line.distanceKm} km`} />
           <Fact
-            label="Waiting"
+            label="Waiting billed"
             value={line.waitMinutes == null ? '—' : `${line.waitMinutes} min`}
           />
         </dl>
+
+        <WaitBasisSwitch
+          className="mt-2"
+          value={line.consignment.waitBasis}
+          pickupMinutes={line.pickupWaitMinutes}
+          deliveryMinutes={line.deliveryWaitMinutes}
+          disabled={!editable || busy}
+          disabledReason={!editable ? 'The invoice is approved. Un-approve it to change this.' : undefined}
+          onChange={(basis) => {
+            // A card-priced line is re-priced, which replaces prices typed by hand.
+            if (
+              line.edited &&
+              line.rateCardId &&
+              !window.confirm(
+                'Switching re-prices this job from the rate card and replaces the prices you edited by hand. Continue?',
+              )
+            ) {
+              return;
+            }
+            onWaitBasis(basis);
+          }}
+        />
 
         {/* Both ends in full. The city alone is not enough to settle a query
             about where something actually went. */}

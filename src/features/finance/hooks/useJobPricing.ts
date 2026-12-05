@@ -22,6 +22,8 @@ export interface JobPricing {
   retry: () => void;
   /** Forget every price (call when the dialog opens: cards may have changed). */
   reset: () => void;
+  /** Forget one job's price, so it is priced again if ticked (its waiting stop changed). */
+  forget: (id: string) => void;
   /** Sum of the ticked jobs that are priced and ok. */
   total: number;
   /** Every ticked job has an ok price — safe to submit. */
@@ -125,6 +127,21 @@ export function useJobPricing(args: {
     return () => clearTimeout(timer);
   }, [enabled, clientId, invoiceId, picked, prices, pending, failed, unavailable, setPicked]);
 
+  const forget = useCallback((id: string) => {
+    setPrices((m) => {
+      if (!m.has(id)) return m;
+      const next = new Map(m);
+      next.delete(id);
+      return next;
+    });
+    setFailed((f) => {
+      if (!f.has(id)) return f;
+      const next = new Set(f);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   const retry = useCallback(() => {
     setFailed(new Set());
     setError(null);
@@ -141,5 +158,5 @@ export function useJobPricing(args: {
     return { total: round2(sum), ready: allOk };
   }, [picked, prices]);
 
-  return { prices, pending, failed, unavailable, error, retry, reset, total, ready };
+  return { prices, pending, failed, unavailable, error, retry, reset, forget, total, ready };
 }

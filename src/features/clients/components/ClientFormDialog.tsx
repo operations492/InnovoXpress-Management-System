@@ -179,7 +179,7 @@ export function ClientFormDialog({
           <Field
             label="Cc emails"
             error={errors.ccEmails?.message}
-            hint="Optional. Everyone here gets a copy of every invoice. Separate with commas."
+            hint="Optional, up to 50. Everyone here gets a copy of every invoice. Separate with commas."
           >
             <Textarea
               rows={2}

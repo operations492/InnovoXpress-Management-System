@@ -78,7 +78,8 @@ export const clientFormSchema = z
         (v) => parseEmails(v).every((e) => EMAIL_RE.test(e)),
         'One of these is not a valid email address',
       )
-      .refine((v) => parseEmails(v).length <= 10, 'At most 10 Cc addresses'),
+      // 50: the most Cc addresses one invoice email accepts.
+      .refine((v) => parseEmails(v).length <= 50, 'At most 50 Cc addresses'),
     line1: z.string().trim().max(200),
     city: z.string().trim().max(80),
     province: z.string(),
