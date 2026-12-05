@@ -21,6 +21,8 @@ export const COLUMNS: ColumnMeta[] = [
   { key: 'orderNo', label: 'Consignment No', default: true, width: 170 },
   { key: 'merchant', label: 'Merchant', default: true, width: 150 },
   { key: 'status', label: 'Status', default: true, width: 130 },
+  // Beside Status so a HIGH job is read in the same glance as where it is.
+  { key: 'priority', label: 'Priority', default: true, width: 90 },
   { key: 'serviceLevel', label: 'Service Level', default: true, width: 140 },
   { key: 'createdTime', label: 'Created Time', default: true, width: 140 },
   { key: 'destCity', label: 'Destination City', default: true, width: 140 },
@@ -40,7 +42,6 @@ export const COLUMNS: ColumnMeta[] = [
   { key: 'recipientEmail', label: "Recipient's Email", default: false, width: 180 },
   { key: 'pickupAfter', label: 'Complete After', default: false, width: 150 },
   { key: 'lastUpdated', label: 'Last Updated', default: false, width: 150 },
-  { key: 'priority', label: 'Priority', default: false, width: 100 },
   { key: 'externalId', label: 'External ID', default: false, width: 120 },
   { key: 'taskId', label: 'Task ID', default: false, width: 130 },
   { key: 'completedTime', label: 'Completed Time', default: false, width: 150 },
