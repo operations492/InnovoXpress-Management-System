@@ -200,7 +200,7 @@ function baseTask(src: {
   | 'dispatchAddress' | 'dispatchProvince' | 'dispatchCity'
   | 'dispatchPostcode' | 'dispatchNotes'
   | 'dispatchLat' | 'dispatchLng'
-  | 'items' | 'history'
+  | 'items' | 'history' | 'qty'
 > {
   return {
     id: src.id,
@@ -281,6 +281,7 @@ export function summaryToTask(row: SummaryRow): Task {
     // The list endpoint does not carry these; the detail query fills them in.
     items: [],
     history: [],
+    qty: row.totalQty,
   };
 }
 
@@ -329,6 +330,7 @@ export function detailToTask(dto: ConsignmentDto): Task {
     additionalServices: (dto.additionalServices ?? []).map((s) => s.id),
     items: dto.items.map(itemToUi),
     history: dto.timeline.map(eventToUi),
+    qty: dto.items.reduce((sum, it) => sum + it.qty, 0),
   };
 }
 

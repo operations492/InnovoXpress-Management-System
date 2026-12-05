@@ -106,8 +106,9 @@ describe('TasksPage (smoke)', () => {
   it('renders a row fetched from the API', async () => {
     renderPage();
     // Arrives asynchronously now — the fixture era rendered it synchronously.
+    // The order number leads the default layout; the recipient is hidden by default.
     await waitFor(() => {
-      expect(screen.getByText('Taha Shams')).toBeInTheDocument();
+      expect(screen.getByText('DRZ-20260815-0001')).toBeInTheDocument();
     });
   });
 });

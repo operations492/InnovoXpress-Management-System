@@ -116,6 +116,8 @@ export interface Task {
   deliverAfterFull: string;
   deliverBeforeFull: string;
   createdTime: string;
+  /** Total pieces across the order's items (the grid's Qty column). */
+  qty: number;
 
   // Collections.
   items: TaskItem[];

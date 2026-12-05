@@ -48,6 +48,7 @@ export function makeTask(partial: Partial<Task> = {}): Task {
     deliverAfterFull: '',
     deliverBeforeFull: '',
     createdTime: '',
+    qty: 0,
     items: [],
     attachments: 0,
     history: [],

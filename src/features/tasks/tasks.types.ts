@@ -10,22 +10,28 @@ export interface ColumnMeta {
 }
 
 /**
- * The full column registry — 8 default-visible + 15 hidden = 23. The prototype's
+ * The full column registry — 8 default-visible + 19 hidden = 27. The prototype's
  * fixture-only columns (team, buildings, COD / fee, route seq, template, completion
  * notes, failure reason) are gone: nothing on the server fills them. Order here is
- * the default order; Table Settings can reorder.
+ * the default order; Table Settings can reorder. Keys match `Task` fields so the
+ * client-side sort can read them directly.
  */
 export const COLUMNS: ColumnMeta[] = [
   // Default visible
-  { key: 'dest', label: 'Destination Address', default: true, width: 240 },
-  { key: 'recipient', label: 'Recipient', default: true, width: 150 },
-  { key: 'description', label: 'Operator Notes', default: true, width: 200 },
-  { key: 'driver', label: 'Driver', default: true, width: 170 },
-  { key: 'deliverBefore', label: 'Complete Before', default: true, width: 150 },
-  { key: 'createdTime', label: 'Created Time', default: true, width: 140 },
+  { key: 'orderNo', label: 'Consignment No', default: true, width: 170 },
+  { key: 'merchant', label: 'Merchant', default: true, width: 150 },
   { key: 'status', label: 'Status', default: true, width: 130 },
-  { key: 'type', label: 'Type', default: true, width: 100 },
+  { key: 'serviceLevel', label: 'Service Level', default: true, width: 140 },
+  { key: 'createdTime', label: 'Created Time', default: true, width: 140 },
+  { key: 'destCity', label: 'Destination City', default: true, width: 140 },
+  { key: 'qty', label: 'Qty', default: true, width: 70, align: 'right' },
+  { key: 'driver', label: 'Driver', default: true, width: 170 },
   // Default hidden
+  { key: 'dest', label: 'Destination Address', default: false, width: 240 },
+  { key: 'recipient', label: 'Recipient', default: false, width: 150 },
+  { key: 'description', label: 'Operator Notes', default: false, width: 200 },
+  { key: 'deliverBefore', label: 'Complete Before', default: false, width: 150 },
+  { key: 'type', label: 'Type', default: false, width: 100 },
   { key: 'dispatchAddress', label: 'Dispatch Address', default: false, width: 220 },
   { key: 'requester', label: 'Requester', default: false, width: 150 },
   { key: 'requesterPhone', label: "Requester's Phone", default: false, width: 150 },
@@ -35,7 +41,6 @@ export const COLUMNS: ColumnMeta[] = [
   { key: 'pickupAfter', label: 'Complete After', default: false, width: 150 },
   { key: 'lastUpdated', label: 'Last Updated', default: false, width: 150 },
   { key: 'priority', label: 'Priority', default: false, width: 100 },
-  { key: 'merchant', label: 'Merchant', default: false, width: 150 },
   { key: 'externalId', label: 'External ID', default: false, width: 120 },
   { key: 'taskId', label: 'Task ID', default: false, width: 130 },
   { key: 'completedTime', label: 'Completed Time', default: false, width: 150 },

@@ -26,6 +26,9 @@ export interface ColumnHandlers {
 }
 
 const TEXT_ACCESSOR: Record<string, (t: Task) => string> = {
+  serviceLevel: (t) => t.serviceLevel,
+  destCity: (t) => t.destCity,
+  qty: (t) => String(t.qty),
   recipient: (t) => t.recipient,
   description: (t) => t.description,
   deliverBefore: (t) => t.deliverBefore,
@@ -173,6 +176,22 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
     const base = { key, header, width: meta?.width, align: meta?.align };
 
     if (key === 'dest') return { ...base, render: (t: Task) => <DestCell task={t} onView={h.onView} /> };
+    // The order number leads the default layout, so it opens View the way the
+    // destination address did when that column led.
+    if (key === 'orderNo')
+      return {
+        ...base,
+        render: (t: Task) => (
+          <button
+            type="button"
+            className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
+            title={t.orderNo}
+            onClick={() => h.onView(t.id)}
+          >
+            {dash(t.orderNo)}
+          </button>
+        ),
+      };
     if (key === 'driver')
       return { ...base, render: (t: Task) => <DriverCell task={t} onAssign={h.onAssign} /> };
     if (key === 'status')
