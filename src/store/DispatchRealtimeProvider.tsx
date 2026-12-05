@@ -4,9 +4,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/state/AuthProvider';
 import { subscribeToDispatch } from '@/lib/mapRealtime';
 import { MAP_DRIVERS_KEY, MAP_PINS_KEY } from '@/features/map/hooks/useMapData';
+import { CONSIGNMENTS_KEY } from '@/store/TasksProvider';
 
 /**
- * Keeps the dispatch map current.
+ * Keeps the dispatch map AND the Consignments screen current: a status a driver
+ * changes on the phone shows here within a couple of seconds, and an order that
+ * is open (its window, its proof panel) refreshes too.
  *
  * Mounted app-wide rather than on /map, for three reasons: `removeChannel` is
  * async, so route churn would produce join-while-leaving races; invalidating a
@@ -32,13 +35,36 @@ export function DispatchRealtimeProvider({ children }: { children: ReactNode }) 
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstAt = useRef<number | null>(null);
+  /** Orders named since the last refresh, so only those detail views refetch. */
+  const changed = useRef<Set<string>>(new Set());
 
-  const invalidateNow = useCallback(() => {
-    timer.current = null;
-    firstAt.current = null;
-    void qc.invalidateQueries({ queryKey: MAP_PINS_KEY });
-    void qc.invalidateQueries({ queryKey: MAP_DRIVERS_KEY });
-  }, [qc]);
+  /**
+   * `all` after a (re)join, when there is no telling what was missed.
+   *
+   * The order list is invalidated with `exact`: other queries under
+   * ['consignments', …] are the nearest-driver ranking and the road line, which
+   * are paid Google Routes calls and must not refetch on every status change.
+   */
+  const invalidateNow = useCallback(
+    (all = false) => {
+      timer.current = null;
+      firstAt.current = null;
+      void qc.invalidateQueries({ queryKey: MAP_PINS_KEY });
+      void qc.invalidateQueries({ queryKey: MAP_DRIVERS_KEY });
+      void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true });
+      if (all) {
+        void qc.invalidateQueries({ queryKey: ['consignment'] });
+        void qc.invalidateQueries({ queryKey: ['pod'] });
+      } else {
+        for (const id of changed.current) {
+          void qc.invalidateQueries({ queryKey: ['consignment', id] });
+          void qc.invalidateQueries({ queryKey: ['pod', id] });
+        }
+      }
+      changed.current.clear();
+    },
+    [qc],
+  );
 
   /**
    * Trailing only — no leading edge. A refetch fired the instant a change
@@ -51,17 +77,20 @@ export function DispatchRealtimeProvider({ children }: { children: ReactNode }) 
 
     const elapsed = now - firstAt.current;
     const wait = Math.max(0, Math.min(DEBOUNCE_MS, MAX_WAIT_MS - elapsed));
-    timer.current = setTimeout(invalidateNow, wait);
+    timer.current = setTimeout(() => invalidateNow(), wait);
   }, [invalidateNow]);
 
   useEffect(() => {
     if (!isOps) return;
 
     const unsubscribe = subscribeToDispatch({
-      onChange: scheduleInvalidate,
+      onChange: (change) => {
+        changed.current.add(change.id);
+        scheduleInvalidate();
+      },
       // Reconnect after a sleep or a dropped socket: refetch immediately rather
       // than waiting for the next change, which may never come.
-      onSubscribed: invalidateNow,
+      onSubscribed: () => invalidateNow(true),
     });
 
     return () => {

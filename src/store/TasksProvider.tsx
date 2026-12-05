@@ -51,6 +51,11 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       const res = await api.listConsignments({ pageSize: PAGE_SIZE, sort: 'createdAt', order: 'desc' });
       return (res.data as SummaryRow[]).map(summaryToTask);
     },
+    // Live updates arrive through DispatchRealtimeProvider (Supabase Realtime).
+    // Broadcast is best-effort, so this slow poll is the safety net, not the
+    // mechanism; it pauses while the tab is hidden.
+    refetchInterval: 90_000,
+    refetchIntervalInBackground: false,
   });
 
   const clients = useQuery({
