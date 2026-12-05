@@ -921,6 +921,21 @@ export const api = {
   previewInvoice: (body: { clientId: string; from: string; to: string }) =>
     post<InvoicePreviewDto>('/api/invoices/preview', body),
 
+  /**
+   * The delivered, uninvoiced jobs in a window — listed, NOT priced, so it is
+   * instant and costs no routing lookups. Price the ticked ones with
+   * `priceInvoiceJobs`.
+   */
+  invoiceCandidates: (body: { clientId: string; from: string; to: string }) =>
+    post<InvoiceCandidatesDto>('/api/invoices/candidates', body),
+
+  /**
+   * Price just these jobs (at most 50 per call). With `invoiceId`, at that
+   * invoice's own tax rate. Ids no longer invoiceable come back in `unavailable`.
+   */
+  priceInvoiceJobs: (body: { clientId: string; consignmentIds: string[]; invoiceId?: string }) =>
+    post<PriceInvoiceJobsDto>('/api/invoices/price-jobs', body),
+
   createInvoice: (body: { clientId: string; consignmentIds: string[]; invoiceDate?: string }) =>
     post<InvoiceDetailDto>('/api/invoices', body),
 
@@ -1639,6 +1654,35 @@ export interface InvoiceableJobDto {
   taxAmount: number;
   grandTotal: number;
   warnings: string[];
+}
+
+/** A job that could be invoiced, listed without a price. */
+export type InvoiceCandidateDto = Pick<
+  InvoiceableJobDto,
+  | 'consignmentId'
+  | 'orderNo'
+  | 'clientReference'
+  | 'deliveredAt'
+  | 'senderName'
+  | 'receiverName'
+  | 'receiverCity'
+  | 'qty'
+  | 'weightLb'
+>;
+
+export interface InvoiceCandidatesDto {
+  client: { id: string; name: string; code: string; taxExempt: boolean };
+  jobs: InvoiceCandidateDto[];
+  /** More than `limit` matched; the oldest `limit` are listed. */
+  truncated: boolean;
+  limit: number;
+}
+
+export interface PriceInvoiceJobsDto {
+  taxPct: number;
+  jobs: InvoiceableJobDto[];
+  /** Asked-for ids that are no longer invoiceable (billed meanwhile, not delivered…). */
+  unavailable: string[];
 }
 
 export interface InvoicePreviewDto {

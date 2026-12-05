@@ -58,7 +58,9 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
     <Modal
       open={open}
       onClose={onClose}
-      width={700}
+      // As wide as the New consignment window, so editing an order shows the same
+      // column layout it was created in; a small screen still shrinks it to fit.
+      width={1180}
       title={
         <span className="inline-flex items-center gap-2.5">
           {/* The client's own reference, never the database id — that is noise to

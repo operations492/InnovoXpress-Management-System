@@ -1,21 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Checkbox, Icon, Input, Modal, Select } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
-import { api, type InvoiceStatusDto, type InvoiceableJobDto } from '@/lib/api';
+import { api, type InvoiceCandidateDto, type InvoiceStatusDto } from '@/lib/api';
 import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
+import { useJobPricing, type JobPricing } from './hooks/useJobPricing';
 
 /*
  * Every customer invoice, and the button that makes one.
  *
- * Creation is deliberately a two-step: pick a customer and a date range, then
- * look at what the rate card says each delivered job is worth before any of it
- * is committed. Jobs that cannot be priced are shown with the reason rather
- * than filtered out — a job missing from a billing run is how revenue goes
- * astray, and one listed as "no active rate card" gets fixed.
+ * Creation lists a customer's delivered, uninvoiced jobs for a date range at
+ * once and prices only the ones the operator ticks: every price is a paid
+ * routing lookup, so pricing the whole list up front was slow and costly. A
+ * ticked job that cannot be priced is unticked and shown with the reason rather
+ * than dropped — a job missing from a billing run is how revenue goes astray,
+ * and one listed with its reason gets fixed.
  */
 
 const GRID =
@@ -208,46 +210,107 @@ function NewInvoiceModal({
   onCreated: (id: string) => void;
 }) {
   const { flash } = useToast();
+  const qc = useQueryClient();
   const [clientId, setClientId] = useState('');
   const [range, setRange] = useState<RangeKey>('last24');
   // Seeded from whole days, not from the 24-hour preset: these two feed
   // `<Input type="date">`, which cannot render an ISO timestamp.
   const [custom, setCustom] = useState(rangeFor('last30'));
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // Nothing is ticked by default: ticking a job is what spends a pricing lookup.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  // "Last 24 hours" is a timestamp. Anchored to when the dialog opened (and to
+  // each range pick) rather than to every render, because a query key that
+  // moves on every render refetches forever.
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
 
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => api.listClients() });
-  const dates = range === 'custom' ? custom : rangeFor(range);
 
-  const preview = useMutation({
-    mutationFn: () => api.previewInvoice({ clientId, from: dates.from, to: dates.to }),
-    // Everything priceable is ticked, because the common case is "bill the lot".
-    onSuccess: (res) =>
-      setPicked(new Set(res.jobs.filter((j) => j.ok).map((j) => j.consignmentId))),
-    onError: (e: Error) => flash(e.message),
+  const dates = useMemo(() => {
+    void openedAt; // a dependency only: re-anchors the rolling window per open
+    return range === 'custom' ? { from: custom.from, to: custom.to } : rangeFor(range);
+  }, [range, custom.from, custom.to, openedAt]);
+
+  const rangeError =
+    range !== 'custom'
+      ? null
+      : !custom.from || !custom.to
+        ? 'Pick both a start and an end date.'
+        : custom.from > custom.to
+          ? 'The start date must not be after the end date.'
+          : null;
+
+  // Listing is free; nothing here is priced.
+  const candidates = useQuery({
+    queryKey: ['invoiceCandidates', clientId, dates.from, dates.to],
+    queryFn: () => api.invoiceCandidates({ clientId, from: dates.from, to: dates.to }),
+    enabled: open && !!clientId && !rangeError,
+    staleTime: 30_000,
+    retry: 1,
   });
 
+  const pricing = useJobPricing({ clientId, picked, setPicked, enabled: open });
+  const { reset: resetPricing } = pricing;
+
+  // Opening or closing starts from nothing ticked; opening also forgets every
+  // price, because a rate card may have changed since.
+  useEffect(() => {
+    setPicked(new Set());
+    if (!open) return;
+    setOpenedAt(Date.now());
+    resetPricing();
+  }, [open, resetPricing]);
+
+  const jobs = useMemo(() => candidates.data?.jobs ?? [], [candidates.data]);
+
+  // A refetch can drop jobs (billed elsewhere meanwhile). Untick them, so the
+  // count, the total and the payload all describe the rows on screen.
+  useEffect(() => {
+    if (!candidates.data) return;
+    const listed = new Set(candidates.data.jobs.map((j) => j.consignmentId));
+    setPicked((prev) => {
+      const next = new Set([...prev].filter((id) => listed.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [candidates.data]);
+
+  /** Ticked and on screen — the only ids ever sent. */
+  const ticked = useMemo(
+    () => jobs.map((j) => j.consignmentId).filter((id) => picked.has(id)),
+    [jobs, picked],
+  );
+  const awaiting = ticked.filter(
+    (id) => !pricing.prices.has(id) && !pricing.failed.has(id) && !pricing.unavailable.has(id),
+  ).length;
+
   const create = useMutation({
-    mutationFn: () => api.createInvoice({ clientId, consignmentIds: [...picked] }),
+    mutationFn: (consignmentIds: string[]) => api.createInvoice({ clientId, consignmentIds }),
     onSuccess: (inv) => {
+      void qc.invalidateQueries({ queryKey: ['invoiceCandidates'] });
       onClose();
       reset();
       onCreated(inv.id);
     },
-    onError: (e: Error) => flash(e.message),
+    // The server refuses, naming the jobs, rather than silently dropping one
+    // that was billed or became unpriceable meanwhile. Reload the list so the
+    // stale rows drop out, and forget prices so what is ticked is priced afresh.
+    onError: (e: Error) => {
+      flash(e.message);
+      void candidates.refetch();
+      resetPricing();
+    },
   });
 
   const reset = () => {
     setClientId('');
     setPicked(new Set());
-    preview.reset();
   };
 
-  const jobs = preview.data?.jobs ?? [];
-  const chosen = useMemo(
-    () => jobs.filter((j) => picked.has(j.consignmentId)),
-    [jobs, picked],
-  );
-  const total = chosen.reduce((s, j) => s + j.grandTotal, 0);
+  const dismiss = () => {
+    onClose();
+    reset();
+  };
+
+  const clearPicks = () => setPicked(new Set());
 
   const toggle = (id: string, on: boolean) =>
     setPicked((prev) => {
@@ -262,27 +325,30 @@ function NewInvoiceModal({
       open={open}
       title="New invoice"
       width={900}
-      onClose={() => {
-        onClose();
-        reset();
-      }}
+      onClose={dismiss}
       footer={
         <div className="flex w-full items-center justify-between gap-3">
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {chosen.length === 0
-              ? 'No jobs selected — the invoice opens empty'
-              : `${chosen.length} job${chosen.length === 1 ? '' : 's'} · ${money(total)}`}
-            {preview.data?.client.taxExempt ? ' · tax exempt' : ''}
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {ticked.length === 0
+                ? 'No jobs selected — the invoice opens empty'
+                : `${ticked.length} job${ticked.length === 1 ? '' : 's'} · ${money(pricing.total)}`}
+              {awaiting > 0 ? ` · pricing ${awaiting}…` : ''}
+              {candidates.data?.client.taxExempt ? ' · tax exempt' : ''}
+            </span>
+            {pricing.error && (
+              <>
+                <span className="min-w-0 truncate text-[11px] text-destructive">
+                  {pricing.error}
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => pricing.retry()}>
+                  Retry
+                </Button>
+              </>
+            )}
+          </div>
           <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                onClose();
-                reset();
-              }}
-            >
+            <Button variant="ghost" size="sm" onClick={dismiss}>
               Cancel
             </Button>
             <Button
@@ -290,11 +356,11 @@ function NewInvoiceModal({
               size="sm"
               /* A customer is the only thing an invoice cannot be raised
                  without. Nothing ticked is a real answer: the header exists
-                 first and jobs join it later. */
-              disabled={create.isPending || !clientId}
-              onClick={() => create.mutate()}
+                 first and jobs join it later. What is ticked must be priced. */
+              disabled={create.isPending || !clientId || (ticked.length > 0 && !pricing.ready)}
+              onClick={() => create.mutate(ticked)}
             >
-              {picked.size === 0 ? 'Create empty invoice' : `Create invoice`}
+              {ticked.length === 0 ? 'Create empty invoice' : `Create invoice`}
             </Button>
           </div>
         </div>
@@ -308,7 +374,10 @@ function NewInvoiceModal({
             </span>
             <Select
               value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
+              onChange={(e) => {
+                setClientId(e.target.value);
+                clearPicks();
+              }}
               placeholder="Pick a customer"
               options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
               style={{ width: 220 }}
@@ -321,7 +390,10 @@ function NewInvoiceModal({
             </span>
             <Select
               value={range}
-              onChange={(e) => setRange(e.target.value as RangeKey)}
+              onChange={(e) => {
+                setRange(e.target.value as RangeKey);
+                clearPicks();
+              }}
               options={RANGES.map((r) => ({ value: r.value, label: r.label }))}
               style={{ width: 160 }}
             />
@@ -332,13 +404,19 @@ function NewInvoiceModal({
               <Input
                 type="date"
                 value={custom.from}
-                onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
+                onChange={(e) => {
+                  setCustom((c) => ({ ...c, from: e.target.value }));
+                  clearPicks();
+                }}
                 style={{ width: 150 }}
               />
               <Input
                 type="date"
                 value={custom.to}
-                onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
+                onChange={(e) => {
+                  setCustom((c) => ({ ...c, to: e.target.value }));
+                  clearPicks();
+                }}
                 style={{ width: 150 }}
               />
             </>
@@ -347,22 +425,46 @@ function NewInvoiceModal({
           <Button
             variant="utility"
             size="sm"
-            disabled={!clientId || preview.isPending}
-            onClick={() => preview.mutate()}
+            disabled={!clientId || !!rangeError || candidates.isFetching}
+            onClick={() => void candidates.refetch()}
           >
-            {preview.isPending ? 'Pricing…' : 'Find jobs'}
+            {candidates.isFetching ? 'Loading…' : 'Refresh'}
           </Button>
         </div>
 
-        {preview.data && (
-          <JobPicker jobs={jobs} picked={picked} onToggle={toggle} onSetAll={setPicked} />
-        )}
-
-        {!preview.data && (
+        {rangeError ? (
+          <p className="py-6 text-center text-[12px] text-destructive">{rangeError}</p>
+        ) : !clientId ? (
           <p className="py-6 text-center text-[12px] text-muted-foreground">
-            Pick a customer and a date range, then press <strong>Find jobs</strong> — or
-            create the invoice empty and add jobs to it later.
+            Pick a customer and a date range to list their delivered jobs — or create the
+            invoice empty and add jobs to it later.
           </p>
+        ) : candidates.isError ? (
+          <div className="flex items-center justify-center gap-2 py-6 text-[12px]">
+            <span className="text-destructive">
+              {candidates.error?.message ?? 'Could not load the jobs.'}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={candidates.isFetching}
+              onClick={() => void candidates.refetch()}
+            >
+              {candidates.isFetching ? 'Retrying…' : 'Retry'}
+            </Button>
+          </div>
+        ) : !candidates.data ? (
+          <p className="py-6 text-center text-[12px] text-muted-foreground">Loading jobs…</p>
+        ) : (
+          <JobPicker
+            jobs={jobs}
+            truncated={candidates.data.truncated}
+            limit={candidates.data.limit}
+            picked={picked}
+            pricing={pricing}
+            onToggle={toggle}
+            onSetAll={setPicked}
+          />
         )}
       </div>
     </Modal>
@@ -371,18 +473,28 @@ function NewInvoiceModal({
 
 function JobPicker({
   jobs,
+  truncated,
+  limit,
   picked,
+  pricing,
   onToggle,
   onSetAll,
 }: {
-  jobs: InvoiceableJobDto[];
-  picked: Set<string>;
+  jobs: InvoiceCandidateDto[];
+  truncated: boolean;
+  limit: number;
+  picked: ReadonlySet<string>;
+  pricing: JobPricing;
   onToggle: (id: string, on: boolean) => void;
   onSetAll: (next: Set<string>) => void;
 }) {
-  const priceable = jobs.filter((j) => j.ok);
-  const blocked = jobs.filter((j) => !j.ok);
-  const allOn = priceable.length > 0 && priceable.every((j) => picked.has(j.consignmentId));
+  // A job is only known to be bad once it has been priced (or found gone);
+  // until then it may be ticked, and ticking is what finds out.
+  const isBad = (id: string) =>
+    pricing.prices.get(id)?.ok === false || pricing.unavailable.has(id);
+  const selectable = jobs.filter((j) => !isBad(j.consignmentId));
+  const bad = jobs.length - selectable.length;
+  const allOn = selectable.length > 0 && selectable.every((j) => picked.has(j.consignmentId));
 
   if (jobs.length === 0) {
     return (
@@ -397,53 +509,88 @@ function JobPicker({
       <div className="flex items-center justify-between">
         <Checkbox
           checked={allOn}
-          label={`Select all ${priceable.length} priceable`}
+          disabled={selectable.length === 0}
+          label={`Select all ${selectable.length}`}
           onChange={(e) =>
-            onSetAll(e.target.checked ? new Set(priceable.map((j) => j.consignmentId)) : new Set())
+            onSetAll(e.target.checked ? new Set(selectable.map((j) => j.consignmentId)) : new Set())
           }
         />
-        {blocked.length > 0 && (
+        {bad > 0 && (
           <span className="text-[11px] text-amber-600">
-            {blocked.length} cannot be priced and cannot be ticked
+            {bad} cannot be invoiced and cannot be ticked
           </span>
         )}
       </div>
 
+      {truncated && (
+        <p className="text-[11px] text-muted-foreground">
+          Showing the oldest {limit} jobs — narrow the dates to see the rest.
+        </p>
+      )}
+
       <div className="max-h-[340px] overflow-auto rounded-md border">
-        {jobs.map((j) => (
-          <div
-            key={j.consignmentId}
-            className={cn(
-              'grid grid-cols-[28px_110px_90px_1fr_70px_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0',
-              !j.ok && 'bg-muted/40',
-            )}
-          >
-            <Checkbox
-              checked={picked.has(j.consignmentId)}
-              disabled={!j.ok}
-              onChange={(e) => onToggle(j.consignmentId, e.target.checked)}
-            />
-            <span className="font-mono font-medium text-foreground">{j.orderNo}</span>
-            <span className="font-mono text-muted-foreground">
-              {j.deliveredAt ? businessDate(j.deliveredAt) : '—'}
-            </span>
-            <span className="min-w-0 truncate">
-              {j.receiverName}
-              <span className="ml-1 text-muted-foreground">{j.receiverCity}</span>
-              {!j.ok && <span className="ml-2 text-amber-600">{j.problem}</span>}
-              {j.ok &&
-                j.warnings.map((w) => (
-                  <span key={w} className="ml-2 text-amber-600">
-                    {w}
+        {jobs.map((j) => {
+          const id = j.consignmentId;
+          const priced = pricing.prices.get(id);
+          const gone = pricing.unavailable.has(id);
+          const on = picked.has(id);
+          return (
+            <div
+              key={id}
+              className={cn(
+                'grid grid-cols-[28px_110px_90px_1fr_70px_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0',
+                (priced?.ok === false || gone) && 'bg-muted/40',
+              )}
+            >
+              <Checkbox
+                checked={on}
+                disabled={priced?.ok === false || gone}
+                onChange={(e) => onToggle(id, e.target.checked)}
+              />
+              <span className="font-mono font-medium text-foreground">{j.orderNo}</span>
+              <span className="font-mono text-muted-foreground">
+                {j.deliveredAt ? businessDate(j.deliveredAt) : '—'}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate">
+                  {j.receiverName}
+                  <span className="ml-1 text-muted-foreground">{j.receiverCity}</span>
+                </span>
+                {gone ? (
+                  <span className="block truncate text-amber-600">
+                    No longer available to invoice
                   </span>
-                ))}
-            </span>
-            <span className="text-right font-mono">{j.qty}</span>
-            <span className="text-right font-mono font-semibold">
-              {j.ok ? money(j.grandTotal) : '—'}
-            </span>
-          </div>
-        ))}
+                ) : priced && !priced.ok ? (
+                  <span className="block truncate text-amber-600">{priced.problem}</span>
+                ) : priced?.ok && priced.warnings.length > 0 ? (
+                  <span className="block truncate text-amber-600">
+                    {priced.warnings.join(' · ')}
+                  </span>
+                ) : null}
+              </span>
+              <span className="text-right font-mono">{j.qty}</span>
+              <span className="flex flex-col items-end font-mono">
+                {gone ? (
+                  <span className="text-muted-foreground">Gone</span>
+                ) : priced?.ok ? (
+                  <>
+                    <span className="font-semibold">{money(priced.grandTotal)}</span>
+                    {priced.rateCardId === null && (
+                      <span className="text-[10px] text-muted-foreground">No rate card</span>
+                    )}
+                  </>
+                ) : priced ? (
+                  '—'
+                ) : on && pricing.failed.has(id) ? (
+                  <span className="text-amber-600">Not priced</span>
+                ) : on ? (
+                  // Ticked and waiting: pending, or inside the debounce window.
+                  <span className="text-muted-foreground">Pricing…</span>
+                ) : null}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
