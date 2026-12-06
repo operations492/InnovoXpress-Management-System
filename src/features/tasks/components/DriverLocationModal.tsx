@@ -1,23 +1,27 @@
 /**
- * Live driver tracking for one consignment.
+ * Driver location for one consignment — current location only.
  *
- * Shows the pickup and delivery pins, the driver's current position, and the
- * path they have taken. Polls every 5 seconds — see useDriverTrail for why this
- * is not Realtime.
+ * Shows the pickup and delivery pins and the driver's latest position. There is
+ * no trail. Polls every 5 seconds — see useDriverLocation for why this is not
+ * Realtime.
  *
  * "No location yet" is a first-class state, not an error: the backend's
  * latest-position endpoint only looks back 60 minutes, so a driver whose app
  * has not reported simply is not in the response.
+ *
+ * The map frames its pins once, when it mounts. A poll moves the driver's marker
+ * but never the view — re-fitting on every tick undid whatever pan or zoom the
+ * operator had just made. "Recentre" re-frames on demand.
  */
-import { useEffect, useMemo } from 'react';
-import { Circle, MapContainer, Marker, Polyline, TileLayer, useMap } from 'react-leaflet';
+import { useEffect, useRef, useState } from 'react';
+import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Button, Icon, Modal } from '@/ui';
 import type { Task } from '@/domain/types';
-import { formatDistance } from '@/domain/trail';
 import { driverIcon, placeIcon } from '@/components/map/markers';
-import { useDriverTrail } from '../hooks/useDriverTrail';
+import { POSITION_LIVE_SECONDS } from '@/features/map/hooks/useDriverPositions';
+import { useDriverLocation } from '../hooks/useDriverLocation';
 
 export interface DriverLocationModalProps {
   open: boolean;
@@ -25,21 +29,39 @@ export interface DriverLocationModalProps {
   onClose: () => void;
 }
 
+type LatLng = [number, number];
+
+/** How often "12s ago" and the live/stale test are re-evaluated. */
+const CLOCK_MS = 15_000;
+
 export function DriverLocationModal({ open, task, onClose }: DriverLocationModalProps) {
-  const { latest, points, dropped, distanceM, retentionDays, error } = useDriverTrail(
-    task?.driverId || null,
-    task?.id ?? null,
-    open,
-  );
+  // `null` switches the poll off, so a closed window costs no requests.
+  const { latest, isLoading, error } = useDriverLocation(open ? task?.driverId || null : null);
+
+  // A query whose data has not changed does not re-render, so "ago" text read
+  // from Date.now() at render froze on screen. This clock keeps it moving — a
+  // driver who stops reporting visibly ages, and drops from "Live" on time.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  // Bumped by "Recentre"; FitToContent re-frames when it changes and at no other time.
+  const [fitNonce, setFitNonce] = useState(0);
 
   if (!task) return null;
 
   const pickup = coord(task.dispatchLat, task.dispatchLng);
   const drop = coord(task.destLat, task.destLng);
-  const driver = latest ? ([latest.lat, latest.lng] as [number, number]) : null;
+  const driver = latest ? coord(latest.lat, latest.lng) : null;
+  const acc = latest?.accuracyM;
+  const accuracyM = acc != null && Number.isFinite(acc) ? acc : null;
 
-  const anchors = [pickup, drop, driver, ...points.map((p) => [p.lat, p.lng] as [number, number])]
-    .filter(Boolean) as [number, number][];
+  const hasAnchors = !!(pickup || drop || driver);
+  // Wait for the first answer before mounting the map, so the one-time fit can
+  // include the driver rather than framing only the two pins.
+  const showMap = !isLoading && hasAnchors;
 
   return (
     <Modal
@@ -57,60 +79,40 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
         <StatusStrip
           task={task}
           latest={latest}
-          pointCount={points.length}
-          dropped={dropped}
-          distanceM={distanceM}
+          accuracyM={accuracyM}
+          isLoading={isLoading}
+          now={now}
           error={error}
+          onRecentre={showMap ? () => setFitNonce((n) => n + 1) : undefined}
         />
 
-        {anchors.length === 0 ? (
+        {isLoading ? (
+          <div
+            className={`${MAP_HEIGHT} w-full rounded-xl border border-border bg-muted/30`}
+            aria-busy="true"
+          />
+        ) : !hasAnchors ? (
           <EmptyMap />
         ) : (
-          <div className={`${MAP_HEIGHT} w-full overflow-hidden rounded-xl border border-border`}>
-            <MapContainer
-              center={anchors[0]}
-              zoom={13}
-              scrollWheelZoom
-              style={{ height: '100%', width: '100%' }}
-            >
-              <TileLayer
-                attribution="&copy; OpenStreetMap contributors"
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              />
-              {/* A Leaflet map mounted inside a just-opened dialog measures a
-                  0x0 container and renders grey. This fixes both that and the
-                  framing. */}
-              <FitToContent anchors={anchors} />
-
-              {points.length > 1 && (
-                <Polyline
-                  positions={points.map((p) => [p.lat, p.lng] as [number, number])}
-                  pathOptions={{ color: '#4B3FCF', weight: 4, opacity: 0.75 }}
-                />
-              )}
-
-              {pickup && <Marker position={pickup} icon={placeIcon('#45455C', 'P')} />}
-              {drop && <Marker position={drop} icon={placeIcon('#4B3FCF', 'D')} />}
-
-              {/* How sure we are, drawn to scale. A ±200m fix should look like
-                  "roughly here", not a confident dot. */}
-              {driver && latest?.accuracyM != null && latest.accuracyM > 25 && (
-                <Circle
-                  center={driver}
-                  radius={latest.accuracyM}
-                  pathOptions={{ color: '#16A34A', weight: 1, opacity: 0.5, fillOpacity: 0.08 }}
-                />
-              )}
-              {driver && <Marker position={driver} icon={driverIcon(latest?.headingDeg ?? null)} />}
-            </MapContainer>
-          </div>
+          <LiveMap
+            key={task.id}
+            pickup={pickup}
+            drop={drop}
+            driver={driver}
+            accuracyM={accuracyM}
+            headingDeg={latest?.headingDeg ?? null}
+            stale={
+              !!latest &&
+              (now - new Date(latest.recordedAt).getTime()) / 1000 > POSITION_LIVE_SECONDS
+            }
+            fitNonce={fitNonce}
+          />
         )}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
           <Legend colour="#45455C" label="Pickup" />
           <Legend colour="#4B3FCF" label="Delivery" />
           <Legend colour="#16A34A" label="Driver" />
-          {retentionDays !== null && <span>Trail kept for {retentionDays} days</span>}
           <span>Updates every 5s</span>
         </div>
       </div>
@@ -120,20 +122,105 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
 
 /* ------------------------------------------------------------------ */
 
+function LiveMap({
+  pickup,
+  drop,
+  driver,
+  accuracyM,
+  headingDeg,
+  stale,
+  fitNonce,
+}: {
+  pickup: LatLng | null;
+  drop: LatLng | null;
+  driver: LatLng | null;
+  accuracyM: number | null;
+  headingDeg: number | null;
+  /** Older than the live threshold: the pin stops pulsing and greys, matching "Last seen". */
+  stale: boolean;
+  fitNonce: number;
+}) {
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  // Leaflet derives its pixel origin from the container size at init. Inside a
+  // dialog that is still animating in, a zero-sized container gives half-painted
+  // tiles and markers placed off-screen, and resizing afterwards does not move
+  // the markers back. So the map is not created until the wrapper has a size.
+  // `clientWidth`, not getBoundingClientRect: the dialog's entrance transform
+  // distorts the latter.
+  const [measured, setMeasured] = useState(false);
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el) return;
+    const check = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) setMeasured(true);
+    };
+    if (typeof ResizeObserver === 'undefined') {
+      check();
+      return;
+    }
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    check();
+    return () => observer.disconnect();
+  }, []);
+
+  const anchors = [pickup, drop, driver].filter((a): a is LatLng => a !== null);
+
+  return (
+    <div
+      ref={shellRef}
+      className={`${MAP_HEIGHT} w-full overflow-hidden rounded-xl border border-border`}
+    >
+      {measured && (
+        <MapContainer
+          center={anchors[0]}
+          zoom={13}
+          scrollWheelZoom
+          style={{ height: '100%', width: '100%' }}
+        >
+          <TileLayer
+            attribution="&copy; OpenStreetMap contributors"
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+          <FitToContent anchors={anchors} nonce={fitNonce} />
+
+          {pickup && <Marker position={pickup} icon={placeIcon('#45455C', 'P')} />}
+          {drop && <Marker position={drop} icon={placeIcon('#4B3FCF', 'D')} />}
+
+          {/* How sure we are, drawn to scale. A ±200m fix should look like
+              "roughly here", not a confident dot. */}
+          {driver && accuracyM !== null && accuracyM > 25 && (
+            <Circle
+              center={driver}
+              radius={accuracyM}
+              pathOptions={{ color: '#16A34A', weight: 1, opacity: 0.5, fillOpacity: 0.08 }}
+            />
+          )}
+          {driver && <Marker position={driver} icon={driverIcon(headingDeg, stale)} />}
+        </MapContainer>
+      )}
+    </div>
+  );
+}
+
 function StatusStrip({
   task,
   latest,
-  pointCount,
-  dropped,
-  distanceM,
+  accuracyM,
+  isLoading,
+  now,
   error,
+  onRecentre,
 }: {
   task: Task;
-  latest: { recordedAt: string; accuracyM: number | null } | null;
-  pointCount: number;
-  dropped: number;
-  distanceM: number;
+  latest: { recordedAt: string } | null;
+  accuracyM: number | null;
+  isLoading: boolean;
+  now: number;
   error: Error | null;
+  /** Shown only while there is a map to re-frame. */
+  onRecentre?: () => void;
 }) {
   if (error) {
     return (
@@ -143,6 +230,10 @@ function StatusStrip({
     );
   }
 
+  // Same threshold as the dispatch map, so "live" means one thing everywhere.
+  const ageSec = latest ? (now - new Date(latest.recordedAt).getTime()) / 1000 : null;
+  const live = ageSec !== null && ageSec <= POSITION_LIVE_SECONDS;
+
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2">
       <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -150,33 +241,39 @@ function StatusStrip({
         {task.driver || 'Unassigned'}
       </span>
 
-      {latest ? (
+      {!task.driverId ? (
+        <span className="text-xs text-muted-foreground">No driver assigned yet.</span>
+      ) : isLoading ? (
+        <span className="text-xs text-muted-foreground">Finding the driver…</span>
+      ) : latest ? (
         <>
-          <span className="flex items-center gap-1.5 text-xs text-success">
-            <span className="inline-block size-2 animate-pulse rounded-full bg-success" />
-            Live · {ago(latest.recordedAt)}
-          </span>
-          {latest.accuracyM !== null && (
-            <span className="font-mono text-xs text-muted-foreground">
-              ±{Math.round(latest.accuracyM)} m
+          {live ? (
+            <span className="flex items-center gap-1.5 text-xs text-success">
+              <span className="inline-block size-2 animate-pulse rounded-full bg-success" />
+              Live · {ago(latest.recordedAt, now)}
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="inline-block size-2 rounded-full bg-muted-foreground" />
+              Last seen {ago(latest.recordedAt, now)}
             </span>
           )}
-          <span className="font-mono text-xs text-muted-foreground">
-            {pointCount} points · {formatDistance(distanceM)}
-          </span>
-          {dropped > 0 && (
-            <span
-              className="font-mono text-xs text-muted-foreground"
-              title="Fixes discarded as noise: poor accuracy, no real movement, or an impossible jump. Indoors a phone positions by Wi-Fi rather than GPS."
-            >
-              {dropped} noisy fixes hidden
+          {accuracyM !== null && (
+            <span className="font-mono text-xs text-muted-foreground">
+              ±{Math.round(accuracyM)} m
             </span>
           )}
         </>
       ) : (
         <span className="text-xs text-muted-foreground">
-          Location not received yet — this driver&rsquo;s app hasn&rsquo;t reported a position.
+          No position from this driver in the last hour — their app may be closed or offline.
         </span>
+      )}
+
+      {onRecentre && (
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={onRecentre}>
+          Recentre
+        </Button>
       )}
     </div>
   );
@@ -217,35 +314,48 @@ function Legend({ colour, label }: { colour: string; label: string }) {
  */
 const MAP_HEIGHT = 'h-[300px] sm:h-[min(440px,62dvh)] lg:h-[440px]';
 
-const coord = (lat: number | null, lng: number | null): [number, number] | null =>
-  lat !== null && lng !== null ? [lat, lng] : null;
+/** A usable coordinate, or null. NaN or undefined would crash Leaflet. */
+const coord = (
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): LatLng | null =>
+  typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)
+    ? [lat, lng]
+    : null;
 
 // placeIcon and driverIcon moved to components/map/markers.ts when the assign
 // screen needed the same marks — two screens drawing "the pickup" differently is
 // how an operator learns to distrust both.
 
-function FitToContent({ anchors }: { anchors: [number, number][] }) {
+/**
+ * Frames the anchors when the map mounts and whenever `nonce` changes — never
+ * because a poll moved a coordinate.
+ */
+function FitToContent({ anchors, nonce }: { anchors: LatLng[]; nonce: number }) {
   const map = useMap();
-  const key = useMemo(() => anchors.map((a) => a.join(',')).join('|'), [anchors]);
 
   useEffect(() => {
-    // Without invalidateSize the map was measured while the dialog was still
-    // 0x0, and only the top-left tile ever paints.
+    // Re-measure in case the dialog settled after the map was created, then fire
+    // viewreset so layers already placed reposition — invalidateSize alone does
+    // not move them.
     map.invalidateSize();
+    map.fire('viewreset');
     if (anchors.length === 1) {
       map.setView(anchors[0], 15);
     } else if (anchors.length > 1) {
       map.fitBounds(L.latLngBounds(anchors), { padding: [40, 40], maxZoom: 16 });
     }
-    // `key` collapses the array into a stable dependency.
+    // Deliberately not keyed on `anchors`: a poll must not re-frame the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, key]);
+  }, [map, nonce]);
 
   return null;
 }
 
-function ago(iso: string): string {
-  const secs = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+function ago(iso: string, now: number): string {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return 'at an unknown time';
+  const secs = Math.max(0, Math.round((now - t) / 1000));
   if (secs < 10) return 'just now';
   if (secs < 60) return `${secs}s ago`;
   const mins = Math.round(secs / 60);

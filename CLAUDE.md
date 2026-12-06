@@ -140,6 +140,12 @@ Its default marker icon breaks under the bundler, so **always `L.divIcon`**. Bey
   interval on every cache write, so a steady push stream starves the safety poll forever. The driver
   positions hook runs its 30 s floor on a plain `setInterval` + `refetchQueries`, and a rejected
   push writes nothing (`useDriverPositions.test.tsx` pins both).
+- **Driver pins show the driver's face** as a CSS `background-image` layered over the initials, inside
+  the colour ring: an expired or failed link paints nothing and the initials show through, with no
+  JS. The photo is a signed link that changes on every roster fetch, so `photoIconCache` keys on the
+  URL *without* its query and rebuilds an icon at most every 45 min — keying on the full URL would
+  rebuild every marker on each roster refetch (the `setIcon` trap above). The roster refetches every
+  20 min so a map left open all day keeps live links.
 
 ---
 

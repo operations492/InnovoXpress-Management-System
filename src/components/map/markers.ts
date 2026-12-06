@@ -11,9 +11,16 @@ import L from 'leaflet';
  * path is rewritten by the bundler and renders as a broken-image square.
  */
 
+// Cached because a new icon object makes react-leaflet call setIcon() and rebuild the marker every poll.
+const placeCache = new Map<string, L.DivIcon>();
+
 /** A fixed place — a teardrop pin with a letter. `P` pickup, `D` delivery. */
-export const placeIcon = (colour: string, glyph: string) =>
-  L.divIcon({
+export const placeIcon = (colour: string, glyph: string): L.DivIcon => {
+  const key = `${colour}|${glyph}`;
+  const hit = placeCache.get(key);
+  if (hit) return hit;
+
+  const icon = L.divIcon({
     className: '',
     html: `<div style="
       width:24px;height:24px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
@@ -25,6 +32,13 @@ export const placeIcon = (colour: string, glyph: string) =>
     iconAnchor: [12, 24],
   });
 
+  placeCache.set(key, icon);
+  return icon;
+};
+
+// Cached because a new icon object makes react-leaflet call setIcon() and rebuild the marker every poll.
+const driverCache = new Map<string, L.DivIcon>();
+
 /**
  * The rider, in full — pulsing halo and a heading arrow.
  *
@@ -34,24 +48,42 @@ export const placeIcon = (colour: string, glyph: string) =>
  *
  * Deliberately loud, so use it for ONE driver. Six of these on a city view is
  * unreadable — that is what `driverDotIcon` is for.
+ *
+ * The heading is rounded to the nearest 5° — invisible at this size, and it keeps
+ * the cache above to 73 entries (72 headings plus "no heading").
  */
-export const driverIcon = (headingDeg: number | null) =>
-  L.divIcon({
+export const driverIcon = (headingDeg: number | null, stale = false): L.DivIcon => {
+  const heading =
+    headingDeg === null || !Number.isFinite(headingDeg)
+      ? null
+      : (((Math.round(headingDeg / 5) * 5) % 360) + 360) % 360;
+  // A stale fix gets a grey, still pin: a pulse says "live", which it is not.
+  const key = `${heading === null ? 'none' : heading}|${stale ? 'stale' : 'live'}`;
+  const body = stale ? '#94A3B8' : '#16A34A';
+  const arrow = stale ? '#64748B' : '#15803D';
+  const hit = driverCache.get(key);
+  if (hit) return hit;
+
+  const icon = L.divIcon({
     className: '',
     html: `<div style="position:relative;width:46px;height:46px">
-      <span style="position:absolute;inset:3px;border-radius:50%;background:#16A34A;opacity:.22;
-        animation:ixpulse 1.9s ease-out infinite"></span>
       ${
-        headingDeg === null
+        stale
           ? ''
-          : `<div style="position:absolute;inset:0;transform:rotate(${headingDeg}deg)">
+          : `<span style="position:absolute;inset:3px;border-radius:50%;background:${body};opacity:.22;
+        animation:ixpulse 1.9s ease-out infinite"></span>`
+      }
+      ${
+        heading === null
+          ? ''
+          : `<div style="position:absolute;inset:0;transform:rotate(${heading}deg)">
                <div style="position:absolute;left:50%;top:-1px;transform:translateX(-50%);width:0;height:0;
                  border-left:7px solid transparent;border-right:7px solid transparent;
-                 border-bottom:11px solid #15803D;
+                 border-bottom:11px solid ${arrow};
                  filter:drop-shadow(0 1px 2px rgba(26,26,46,.4))"></div>
              </div>`
       }
-      <div style="position:absolute;inset:8px;border-radius:50%;background:#16A34A;
+      <div style="position:absolute;inset:8px;border-radius:50%;background:${body};
         border:2.5px solid #fff;box-shadow:0 3px 10px rgba(26,26,46,.45);
         display:flex;align-items:center;justify-content:center">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff"
@@ -68,6 +100,10 @@ export const driverIcon = (headingDeg: number | null) =>
     iconSize: [46, 46],
     iconAnchor: [23, 23],
   });
+
+  driverCache.set(key, icon);
+  return icon;
+};
 
 /** First letters of a name, for a marker too small to hold the whole thing. */
 export function markerInitials(name: string): string {

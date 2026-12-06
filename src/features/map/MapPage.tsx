@@ -118,6 +118,12 @@ export function MapPage() {
     [drivers],
   );
 
+  /** Likewise the roster's signed photo link, for the face on a driver pin. */
+  const photoOf = useCallback(
+    (driverId: string) => drivers.find((d) => d.id === driverId)?.photoUrl ?? null,
+    [drivers],
+  );
+
   /** Sidebar rows for the TASKS tab. */
   const taskPins = useMemo(() => visiblePins(pins, state), [pins, state]);
 
@@ -402,6 +408,7 @@ export function MapPage() {
             <DriverLayer
               positions={positions}
               colorIndexOf={colorIndexOf}
+              photoOf={photoOf}
               onSelect={selectDriver}
               openDriverId={openDriverId}
             />

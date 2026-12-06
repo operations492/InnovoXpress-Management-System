@@ -49,5 +49,7 @@ export function useMapDrivers() {
     queryKey: MAP_DRIVERS_KEY,
     queryFn: () => api.mapDrivers().then((r) => r.data),
     staleTime: 30_000,
+    // Signed photo links expire after an hour; keep a long-open map supplied with fresh ones.
+    refetchInterval: 20 * 60_000,
   });
 }

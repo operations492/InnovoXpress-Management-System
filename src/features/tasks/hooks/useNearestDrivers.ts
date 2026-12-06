@@ -6,7 +6,7 @@ import type { NearestDriverDto, NearestDriversResponse } from '@/lib/api';
 /**
  * Drivers ranked by driving time to one order's pickup.
  *
- * Polls rather than subscribes, for the same reason `useDriverTrail` does: a
+ * Polls rather than subscribes, for the same reason `useDriverLocation` does: a
  * Realtime subscription on `driver_locations` needs an RLS policy, and RLS is
  * deliberately enabled with zero policies on every table.
  *
