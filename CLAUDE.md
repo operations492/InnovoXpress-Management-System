@@ -159,6 +159,43 @@ form's dropdown never offers a level that was just retired.
 
 ---
 
+## 5a. Responsive layout — phones, tablets, laptops
+
+The console works from a 360px phone up. Desktop (≥1280px) is the reference look; smaller
+widths adapt to it, never the other way round.
+
+- **Breakpoints** are Tailwind's: `sm` 640 · `md` 768 · `lg` 1024 · `xl` 1280. Classes are
+  mobile-first. Fixed form grids are `grid-cols-1 sm:grid-cols-N`; list + side-panel pages stack
+  below `lg` (the invoice detail below `xl`, because its lines grid needs ~780px).
+- **Shared pieces already do the heavy lifting.** `Modal` is a full-width bottom sheet below
+  640px (`max-h-[94dvh]`, body scrolls); `Popover` clamps itself inside the viewport; the top
+  nav collapses to a ☰ menu below 1024px.
+- **Touch sizes live in the primitives**, keyed on `pointer-coarse:` (a finger, at any width) —
+  `components/ui/button.tsx` sizes `default`/`sm`/`icon`/`icon-sm` and `ui` `Checkbox` get a
+  36px minimum. A mouse never sees the change. Do not add per-page tap-size hacks for these.
+- **Inputs are 16px below 640px** (`index.css`), because iOS Safari zooms the page on focus of
+  anything smaller and stays zoomed.
+- **`useMediaQuery(PHONE_QUERY)`** (`src/lib/useMediaQuery.ts`, true below 768px) is for when the
+  DOM must differ, not just the styling: the Consignments list renders `TaskCardList`, and the
+  invoice, Drivers, Users and Clients lists render cards on phones. Card actions are **visible
+  buttons** (Edit / Deactivate / trash), not the table's ▾ menu, built from the same handler and
+  rule helper so the two cannot drift. It returns **false in jsdom**, so tests see the desktop
+  tree. Never render a phone copy and a desktop copy side by side with one CSS-hidden —
+  `getByText` then finds two.
+- **Wide money/data grids keep their columns** (`min-w-[Npx]` rows in an `overflow-x-auto` box)
+  rather than squashing figures; `DataTable` already scrolls sideways.
+- **Heights use `dvh`, not `vh`**, so the phone's address bar and keyboard are allowed for.
+  `index.html` sets `interactive-widget=resizes-content` so Android shrinks the page when the
+  keyboard opens (keeps the chat composer and sheet footers visible).
+- **Maps stacked on phones need a definite height** (`h-[240px] lg:h-full` style) — Leaflet's
+  measurement gate in §4a still applies.
+- **A fixed-height grid that stacks below a breakpoint needs `auto-rows-max`.** Plain auto rows
+  share the box's height, so stacked cards shrink to their `min-h` and an `overflow-hidden` card
+  cut its fields off (rate card editor, Step 4). With `auto-rows-max` each card keeps its content
+  height and the box scrolls; restore `auto-rows-auto` where the cards sit side by side again.
+- **fr grid columns beside wide content must be `minmax(0, Nfr)`.** A bare `1fr` has a min-content
+  floor, so a `min-w-[…]` table inside it pushed the order window sideways on a wide screen.
+
 ## 6. STRICT AGENT RULES (non-negotiable)
 
 - **ALWAYS use subagents to read and explore files. The main agent must NEVER read files directly**,

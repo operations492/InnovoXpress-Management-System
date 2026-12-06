@@ -103,7 +103,7 @@ export function ItemModal({ open, editing, initial, onClose, onSaveClose, onSave
           <Button variant="utility" size="sm" onClick={onClose}>
             Close
           </Button>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 flex-wrap justify-end gap-2 max-md:[&_button]:min-h-9">
             {!editing && (
               <Button variant="utility" size="sm" onClick={saveAnother}>
                 Save &amp; Add Another
@@ -130,7 +130,9 @@ export function ItemModal({ open, editing, initial, onClose, onSaveClose, onSave
           </Field>
         </div>
 
-        <div className="flex gap-3">
+        {/* Four figures in one row leave ~70px each on a phone, so they pair up
+            two by two there and return to a single row from 640px. */}
+        <div className="grid grid-cols-2 gap-3 sm:flex">
           <Field label="Total Weight (lb)" error={errors.weightLb?.message}>
             {/* The weight of the whole line as typed, not per unit. */}
             <Input type="number" min={0} step="any" align="right" {...text('weightLb')} />

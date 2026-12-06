@@ -139,9 +139,10 @@ export function SearchPanel({ onView }: SearchPanelProps) {
   ];
 
   return (
-    <div className="flex flex-col gap-4 p-4">
-      <div className="flex flex-col gap-3 rounded-lg border p-4">
-        <div className="flex gap-3">
+    <div className="flex flex-col gap-3 p-3 sm:gap-4 sm:p-4">
+      <div className="flex flex-col gap-3 rounded-lg border p-3 sm:p-4">
+        {/* Each row of three stacks below 768px; three ~190px fields squeeze the placeholders. */}
+        <div className="flex flex-col gap-3 md:flex-row">
           <Labeled label="Consignment No">
             <Input
               placeholder="e.g. APX-20261007-0001"
@@ -160,7 +161,7 @@ export function SearchPanel({ onView }: SearchPanelProps) {
             />
           </Labeled>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-col gap-3 md:flex-row">
           <Labeled label="Driver">
             <Select options={driverOpts} value={f.driverId} onChange={(e) => set('driverId', e.target.value)} />
           </Labeled>
@@ -176,14 +177,14 @@ export function SearchPanel({ onView }: SearchPanelProps) {
             <Select options={clientOpts} value={f.clientId} onChange={(e) => set('clientId', e.target.value)} />
           </Labeled>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-col gap-3 md:flex-row">
           <Labeled label="Status">
             <Select options={STATUS_OPTS} value={f.status} onChange={(e) => set('status', e.target.value)} />
           </Labeled>
           <Labeled label="Due On Or Before">
             <Input type="date" value={f.deliverBy} onChange={(e) => set('deliverBy', e.target.value)} />
           </Labeled>
-          <div className="flex flex-1 items-end gap-2">
+          <div className="flex flex-1 flex-wrap items-end gap-2">
             <Button variant="utility" size="md" onClick={clear}>
               Clear
             </Button>
@@ -196,7 +197,7 @@ export function SearchPanel({ onView }: SearchPanelProps) {
 
       {submitted && (
         <div>
-          <div className="mb-2 flex items-center gap-3 text-sm text-muted-foreground">
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
             {search.isError ? (
               <span className="text-destructive">
                 {search.error instanceof Error ? search.error.message : 'Search failed'}

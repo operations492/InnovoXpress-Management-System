@@ -172,7 +172,7 @@ export function DriverAssignPopover({
       width={showMap ? 960 : 420}
       footer={
         <>
-          <Button variant="utility" size="sm" onClick={onClose}>
+          <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
             Cancel
           </Button>
           <div className="flex gap-2">
@@ -180,6 +180,7 @@ export function DriverAssignPopover({
               <Button
                 variant="primary"
                 size="sm"
+                className="max-md:h-9"
                 disabled={pending}
                 onClick={() => pick && onAssign(pick)}
               >
@@ -236,6 +237,9 @@ export function DriverAssignPopover({
         </p>
       )}
 
+      {/* Below lg the panes stack with the list first: choosing a driver is the
+          task, the map is supporting context. The list keeps its natural height
+          there and the sheet body scrolls, rather than nesting a second scroller. */}
       <div className={cn('grid gap-4', showMap && 'lg:grid-cols-[340px_1fr]')}>
         <div
           className={cn(
@@ -268,7 +272,7 @@ export function DriverAssignPopover({
 
         {showMap && nearest.meta && (
           <div className="flex min-w-0 flex-col gap-3">
-            <div className="h-[280px] lg:h-[300px]">
+            <div className="h-[240px] sm:h-[280px] lg:h-[300px]">
               <DriverProximityMap
                 pickup={nearest.meta.pickup}
                 drivers={nearest.rows}

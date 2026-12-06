@@ -6,9 +6,10 @@
  * on the panel; delete + inline active toggle live alongside. In-memory store, no
  * backend. This list is the source of truth for the create-consignment dropdown.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Icon, Input, Modal, Tabs } from '@/ui';
 import { cn } from '@/lib/utils';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useToast } from '@/components/Toast';
 import type { AdditionalService, AdditionalServicePatch } from '@/domain/services';
 import type { ServiceHoursDto } from '@/lib/api';
@@ -16,9 +17,13 @@ import { useAdditionalServicesStore } from '@/store/AdditionalServicesProvider';
 import { ServiceDetailPanel } from './components/ServiceDetailPanel';
 import { ServiceHoursModal, summariseHours } from './components/ServiceHoursModal';
 
-const GRID = 'grid grid-cols-[1fr_92px] gap-2';
-/** The system tab carries a third column for the hours and their settings button. */
-const SYSTEM_GRID = 'grid grid-cols-[1fr_auto_92px] gap-2';
+const GRID = 'grid grid-cols-[1fr_72px] gap-2 sm:grid-cols-[1fr_92px]';
+/**
+ * The system tab carries a third column for the hours and their settings button.
+ * Below sm that column drops to a second line (see HOURS_CELL) so the name keeps its width.
+ */
+const SYSTEM_GRID = 'grid grid-cols-[1fr_72px] gap-2 sm:grid-cols-[1fr_auto_92px]';
+const HOURS_CELL = 'col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto';
 
 /** ApiError carries a server message; anything else is unknown. */
 function reason(e: unknown): string {
@@ -34,6 +39,8 @@ export function AdditionalServicesPage() {
   const [newName, setNewName] = useState('');
   const [tab, setTab] = useState('manual');
   const [hoursFor, setHoursFor] = useState<AdditionalService | null>(null);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const panelRef = useRef<HTMLElement>(null);
 
   /*
    * Two catalogues, not one list with a flag. An operator ticks the manual
@@ -50,7 +57,11 @@ export function AdditionalServicesPage() {
   const mode = selected ? 'edit' : 'empty';
   const activeCount = store.services.filter((s) => s.active).length;
 
-  const selectRow = (id: string) => setSelectedId(id);
+  // On a phone the panel sits below the whole list, so bring it into view.
+  const selectRow = (id: string) => {
+    setSelectedId(id);
+    if (isPhone) panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // A row selected on one tab is not on the other, so the panel follows the tab.
   const switchTab = (next: string) => {
@@ -110,7 +121,7 @@ export function AdditionalServicesPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Page head */}
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">Additional Services</h1>
         <span className="font-mono text-[11px] text-muted-foreground">
           <b className="font-semibold text-foreground">{store.services.length}</b> charges · {activeCount} active · billed on invoices
@@ -118,7 +129,7 @@ export function AdditionalServicesPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 sm:gap-3 sm:px-4">
         <Tabs
           value={tab}
           onChange={switchTab}
@@ -140,13 +151,13 @@ export function AdditionalServicesPage() {
       </div>
 
       {/* Master-detail */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         {/* Master list */}
         <div className="min-w-0 flex-1">
           <div className="overflow-hidden rounded-xl border bg-card">
             <div className={cn(onSystemTab ? SYSTEM_GRID : GRID, 'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground')}>
               <span>Service</span>
-              {onSystemTab && <span>Business hours</span>}
+              {onSystemTab && <span className={HOURS_CELL}>Business hours</span>}
               <span className="text-right">Status</span>
             </div>
 
@@ -186,7 +197,7 @@ export function AdditionalServicesPage() {
                     </span>
                     {onSystemTab && (
                       /* Sits above the row's click target so the button stays clickable. */
-                      <span className="relative z-10 flex items-center gap-2">
+                      <span className={cn(HOURS_CELL, 'relative z-10 flex items-center gap-2')}>
                         <span className="font-mono text-[10px] text-muted-foreground">
                           {summariseHours(s.hours)}
                         </span>
@@ -216,8 +227,8 @@ export function AdditionalServicesPage() {
         </div>
 
         {/* Detail panel */}
-        <aside className="w-full shrink-0 lg:w-[384px]">
-          <div className="flex min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100vh-180px)]">
+        <aside ref={panelRef} className="w-full shrink-0 scroll-mt-3 lg:w-[384px]">
+          <div className="flex min-h-[280px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)] lg:min-h-[440px]">
             <ServiceDetailPanel key={selectedId ?? 'empty'} service={selected} mode={mode} onSubmit={submit} onDelete={remove} />
           </div>
         </aside>

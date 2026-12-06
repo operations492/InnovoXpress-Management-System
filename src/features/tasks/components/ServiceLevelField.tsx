@@ -111,9 +111,12 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
           </button>
         </PopoverTrigger>
 
+        {/* Min width capped at the viewport so a 360px phone narrows the panel
+            rather than letting it run off the screen. */}
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width) min-w-[300px] gap-0 p-0"
+          collisionPadding={8}
+          className="w-(--radix-popover-trigger-width) min-w-[min(300px,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] gap-0 p-0"
         >
           <div className="border-b border-border p-2">
             <Input
@@ -125,7 +128,7 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
             />
           </div>
 
-          <div className="max-h-[300px] overflow-y-auto overscroll-contain" role="listbox">
+          <div className="max-h-[40dvh] overflow-y-auto overscroll-contain sm:max-h-[300px]" role="listbox">
             {clientId && (
               <>
                 <Heading>
@@ -197,7 +200,7 @@ function Option({ label, selected, onPick }: { label: string; selected: boolean;
       aria-selected={selected}
       onClick={onPick}
       className={cn(
-        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm transition-colors hover:bg-muted',
+        'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-muted md:py-1.5',
         selected && 'bg-primary/10 font-medium text-primary',
       )}
     >

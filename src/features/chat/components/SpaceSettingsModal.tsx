@@ -49,7 +49,7 @@ export function SpaceSettingsModal({ open, conversation, directory, onClose, onL
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <span className="text-[11.5px] font-medium text-foreground">Name</span>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 gap-2 max-md:[&>button]:min-h-9 [&>button]:flex-none">
             <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Space name" />
             <Button
               variant="utility"
@@ -69,14 +69,14 @@ export function SpaceSettingsModal({ open, conversation, directory, onClose, onL
             {conversation.members.map((m) => (
               <li
                 key={m.userId}
-                className="flex items-center gap-2 border-b px-2 py-1.5 last:border-b-0"
+                className="flex min-w-0 items-center gap-2 border-b px-2 py-1.5 last:border-b-0 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9"
               >
                 <Avatar name={m.user.name} size={24} />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                   {m.user.name}
                   {m.userId === user.id && ' (you)'}
                 </span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+                <span className="flex-none whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                   {m.role}
                 </span>
                 {m.userId !== user.id && (
@@ -100,7 +100,7 @@ export function SpaceSettingsModal({ open, conversation, directory, onClose, onL
             <span className="text-[11.5px] font-medium text-foreground">Add people</span>
             <ul className="max-h-40 overflow-y-auto rounded-md border p-1">
               {candidates.map((p) => (
-                <li key={p.id} className="px-1 py-1">
+                <li key={p.id} className="min-w-0 px-1 py-1 max-md:py-2">
                   <Checkbox
                     checked={picked.includes(p.id)}
                     label={p.name}
@@ -113,7 +113,7 @@ export function SpaceSettingsModal({ open, conversation, directory, onClose, onL
                 </li>
               ))}
             </ul>
-            <div>
+            <div className="max-md:[&>button]:min-h-9">
               <Button
                 variant="utility"
                 disabled={busy || picked.length === 0}
@@ -130,7 +130,7 @@ export function SpaceSettingsModal({ open, conversation, directory, onClose, onL
           </div>
         )}
 
-        <div className="flex justify-between border-t pt-3">
+        <div className="flex flex-wrap justify-between gap-2 border-t pt-3 max-md:[&>button]:min-h-9">
           <Button
             variant="danger"
             disabled={busy}

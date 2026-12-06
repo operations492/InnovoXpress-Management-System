@@ -5,15 +5,16 @@
  * then configured on the panel; update (edit + save, incl. the enabled toggle) and delete.
  * In-memory store, no backend. Rate cards / services can reference this list later.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Icon, Input, Modal } from '@/ui';
 import { cn } from '@/lib/utils';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useToast } from '@/components/Toast';
 import type { FreightItemPatch } from '@/domain/freight';
 import { useFreightItemsStore } from '@/store/FreightItemsProvider';
 import { FreightItemDetailPanel } from './components/FreightItemDetailPanel';
 
-const GRID = 'grid grid-cols-[1fr_92px] gap-2';
+const GRID = 'grid grid-cols-[1fr_72px] gap-2 sm:grid-cols-[1fr_92px]';
 
 /** ApiError carries a server message; anything else is unknown. */
 function reason(e: unknown): string {
@@ -27,10 +28,18 @@ export function FreightItemsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(store.items[0]?.id ?? null);
   const [namingNew, setNamingNew] = useState(false);
   const [newName, setNewName] = useState('');
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const panelRef = useRef<HTMLElement>(null);
 
   const selected = store.items.find((f) => f.id === selectedId) ?? null;
   const mode = selected ? 'edit' : 'empty';
   const enabledCount = store.items.filter((f) => f.active).length;
+
+  // On a phone the panel sits below the whole list, so bring it into view.
+  const selectRow = (id: string) => {
+    setSelectedId(id);
+    if (isPhone) panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const openNew = () => {
     setNewName('');
@@ -73,7 +82,7 @@ export function FreightItemsPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Page head */}
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">Freight Items</h1>
         <span className="font-mono text-[11px] text-muted-foreground">
           <b className="font-semibold text-foreground">{store.items.length}</b> items · {enabledCount} enabled · link descriptions to rates
@@ -81,7 +90,7 @@ export function FreightItemsPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-4 pb-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 sm:px-4">
         <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Freight item catalog</span>
         <Button variant="primary" size="sm" leadingIcon={<Icon name="plus" size={15} />} onClick={openNew}>
           New freight item
@@ -89,7 +98,7 @@ export function FreightItemsPage() {
       </div>
 
       {/* Master-detail */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         {/* Master list */}
         <div className="min-w-0 flex-1">
           <div className="overflow-hidden rounded-xl border bg-card">
@@ -115,7 +124,7 @@ export function FreightItemsPage() {
                     <button
                       type="button"
                       aria-label={`Edit ${f.name}`}
-                      onClick={() => setSelectedId(f.id)}
+                      onClick={() => selectRow(f.id)}
                       className="absolute inset-0 z-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                     />
                     <span
@@ -143,8 +152,8 @@ export function FreightItemsPage() {
         </div>
 
         {/* Detail panel */}
-        <aside className="w-full shrink-0 lg:w-[384px]">
-          <div className="flex min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100vh-180px)]">
+        <aside ref={panelRef} className="w-full shrink-0 scroll-mt-3 lg:w-[384px]">
+          <div className="flex min-h-[280px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)] lg:min-h-[440px]">
             <FreightItemDetailPanel key={selectedId ?? 'empty'} item={selected} mode={mode} onSubmit={submit} onDelete={remove} />
           </div>
         </aside>

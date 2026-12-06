@@ -62,7 +62,9 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
       // column layout it was created in; a small screen still shrinks it to fit.
       width={1180}
       title={
-        <span className="inline-flex items-center gap-2.5">
+        // Wraps so a long client ref pushes the status chip to a second line on a
+        // phone instead of past the close button; a ref with no spaces may break.
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 [overflow-wrap:anywhere]">
           {/* The client's own reference, never the database id — that is noise to
               an operator and it is not what anyone quotes on the phone. Falls back
               to the generated consignment number when the client gave no ref. */}
@@ -72,17 +74,17 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
       }
       footer={
         <>
-          <Button variant="utility" size="sm" onClick={onClose}>
+          <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
             Close
           </Button>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Popover
               open={moreOpen}
               onClose={() => setMoreOpen(false)}
               align="right"
               width={200}
               trigger={
-                <Button variant="utility" size="sm" onClick={() => setMoreOpen((o) => !o)}>
+                <Button variant="utility" size="sm" className="max-md:h-9" onClick={() => setMoreOpen((o) => !o)}>
                   More
                 </Button>
               }
@@ -106,7 +108,7 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
                 </button>
               </div>
             </Popover>
-            <Button variant="primary" size="sm" onClick={submit}>
+            <Button variant="primary" size="sm" className="max-md:h-9" onClick={submit}>
               Save &amp; Close
             </Button>
           </div>

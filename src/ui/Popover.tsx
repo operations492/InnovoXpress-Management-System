@@ -33,7 +33,7 @@ export function Popover({
 }: PopoverProps) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   // Position from the trigger rect; re-measure on scroll/resize so it stays attached.
   useLayoutEffect(() => {
@@ -42,8 +42,12 @@ export function Popover({
       const el = anchorRef.current;
       if (!el) return;
       const r = el.getBoundingClientRect();
-      const w = width ?? r.width;
-      setPos({ top: r.bottom + 6, left: align === 'right' ? r.right - w : r.left });
+      // On a phone a 560px panel would run off the screen: cap it at the
+      // viewport (8px each side) and slide it back inside the edges.
+      const vw = window.innerWidth;
+      const w = Math.min(width ?? r.width, vw - 16);
+      const wanted = align === 'right' ? r.right - w : r.left;
+      setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(wanted, vw - w - 8)), width: w });
     };
     measure();
     window.addEventListener('resize', measure);
@@ -87,9 +91,12 @@ export function Popover({
               position: 'fixed',
               top: pos.top,
               left: pos.left,
-              width,
-              maxHeight,
-              overflowY: maxHeight ? 'auto' : undefined,
+              width: width === undefined ? undefined : pos.width,
+              maxWidth: 'calc(100vw - 16px)',
+              // Below the trigger to the bottom of the screen, at most: a tall
+              // panel on a short phone screen scrolls instead of being cut off.
+              maxHeight: maxHeight ?? `calc(100dvh - ${pos.top + 8}px)`,
+              overflowY: 'auto',
               zIndex: 1100,
               background: 'var(--color-background)',
               border: '1px solid var(--color-border)',

@@ -64,7 +64,7 @@ interface EndRowProps {
  */
 function EndRow({ letter, label, plotted, text, onLocate }: EndRowProps) {
   return (
-    <div className="flex items-start gap-2">
+    <div className="flex items-start gap-2 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9">
       <span
         aria-label={label}
         className={`mt-0.5 flex size-4 flex-none items-center justify-center rounded-full border border-foreground font-mono text-[10px] leading-none font-semibold ${
@@ -73,7 +73,7 @@ function EndRow({ letter, label, plotted, text, onLocate }: EndRowProps) {
       >
         {letter}
       </span>
-      <span className={`min-w-0 flex-1 text-foreground ${plotted ? 'font-medium' : ''}`}>{text}</span>
+      <span className={`min-w-0 flex-1 break-words text-foreground ${plotted ? 'font-medium' : ''}`}>{text}</span>
       {onLocate && (
         <IconButton
           size="sm"
@@ -118,8 +118,8 @@ export function TaskWidget({
   const locate = farAt ? () => map.panTo(farAt) : undefined;
 
   return (
-    <div className="rounded-xl border bg-card p-3 shadow-[var(--elevation-1)]">
-      <div className="mb-2 flex items-start gap-2">
+    <div className="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border bg-card p-3 shadow-[var(--elevation-1)]">
+      <div className="mb-2 flex min-w-0 items-start gap-2 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9">
         <Badge tone="neutral">{pin.taskType === 'PICKUP' ? 'Pickup' : 'Delivery'}</Badge>
         <span className="flex-1" />
         <StatusChip status={pin.status as TaskStatus} />
@@ -145,7 +145,7 @@ export function TaskWidget({
           <Icon name="user" size={14} />
           {/* Not "Unassigned" — the status chip above already says that, and two
               identical words meaning different things reads as a duplicate. */}
-          <span className="text-foreground">{pin.driver?.name ?? 'No driver yet'}</span>
+          <span className="min-w-0 break-words text-foreground">{pin.driver?.name ?? 'No driver yet'}</span>
         </div>
         <EndRow
           letter="P"
@@ -176,13 +176,13 @@ export function TaskWidget({
           <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
             {others.length + 1} orders at this address
           </p>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1 max-md:max-h-28 max-md:overflow-y-auto">
             {others.map((o) => (
               <button
                 key={o.id}
                 type="button"
                 onClick={() => onSelectSibling(o.id)}
-                className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
+                className="max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted max-md:min-h-9 max-md:px-2.5"
               >
                 {o.orderNo}
               </button>
@@ -191,7 +191,7 @@ export function TaskWidget({
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5 max-md:flex-row max-md:flex-wrap max-md:[&>button]:min-h-9 max-md:[&>button]:grow">
         <Button size="sm" variant="utility" onClick={() => onView(pin.id)}>
           View Task
         </Button>

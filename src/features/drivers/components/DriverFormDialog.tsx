@@ -230,7 +230,7 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
       <div className="flex flex-col gap-6">
         {/* -------- Driver -------- */}
         <Section title="Driver">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Field label="Name" required>
               <Input
                 placeholder="e.g. Imran Khalid"
@@ -275,7 +275,7 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Email">
                   <CredentialBox
                     value={login?.email ?? null}
@@ -331,7 +331,7 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
           title="Documents"
           hint="PNG, JPEG or WebP. The file type is checked by its actual bytes, not its name."
         >
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {DOCS.map(({ kind, label, hint }) => {
               const url = editing
                 ? kind === 'photo'

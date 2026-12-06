@@ -64,7 +64,7 @@ export function PodPanel({
 
   if (legs.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-6 py-14 text-center">
+      <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-4 py-10 text-center sm:px-6 sm:py-14">
         <Icon name="camera" size={22} />
         <p className="text-sm font-medium text-foreground">No proof captured yet</p>
         <p className="max-w-md text-xs text-muted-foreground">
@@ -103,7 +103,7 @@ function LegCard({
 }) {
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2.5">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2.5 sm:px-4">
         <span
           className={
             leg.leg === 'DELIVERY'
@@ -135,7 +135,8 @@ function LegCard({
         )}
       </header>
 
-      <div className="grid grid-cols-2 gap-3 p-4">
+      {/* Stacked on phones: two ~140px tiles would shrink a wide signature to a sliver. */}
+      <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:p-4">
         <FileTile
           title="Photo"
           file={leg.photo}
@@ -188,9 +189,9 @@ function FileTile({
 
   return (
     <figure className="m-0 flex flex-col gap-2">
-      <figcaption className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">{title}</span>
-        <span className="font-mono text-[10px] text-muted-foreground">{kb(file.bytes)}</span>
+      <figcaption className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">{title}</span>
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{kb(file.bytes)}</span>
       </figcaption>
 
       <a
@@ -199,7 +200,7 @@ function FileTile({
         rel="noreferrer"
         title="Open full size"
         className={[
-          'flex h-40 items-center justify-center overflow-hidden rounded-lg border border-border',
+          'flex h-48 items-center justify-center overflow-hidden rounded-lg border border-border sm:h-40',
           checkered ? 'bg-[repeating-conic-gradient(#f4f4f7_0_25%,#fff_0_50%)] bg-[length:16px_16px]' : 'bg-muted',
         ].join(' ')}
       >

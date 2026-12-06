@@ -382,7 +382,7 @@ export interface CheckboxProps {
 }
 export function Checkbox({ checked, disabled, label, onChange, style }: CheckboxProps) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm" style={style}>
+    <label className="inline-flex cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-9" style={style}>
       <ShCheckbox
         checked={checked}
         disabled={disabled}

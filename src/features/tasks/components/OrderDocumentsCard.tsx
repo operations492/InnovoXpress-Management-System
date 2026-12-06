@@ -190,26 +190,29 @@ export function OrderDocumentsCard({
           )}
         >
           <Icon name="receipt" size={18} />
-          <span className="text-sm font-medium">{title}</span>
+          <span className="min-w-0 truncate text-sm font-medium">{title}</span>
           {docs.isPending ? (
-            <span className="ml-auto text-xs text-muted-foreground">Loading…</span>
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">Loading…</span>
           ) : doc?.url ? (
             <a
               href={doc.url}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto text-sm text-primary underline"
+              // Padding offset by a negative margin: a taller tap target on touch, same row height.
+              className="ml-auto shrink-0 text-sm text-primary underline max-md:-my-2 max-md:py-2"
             >
               Open
             </a>
           ) : (
-            <span className="ml-auto text-xs text-muted-foreground">Nothing attached</span>
+            <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+              Nothing attached
+            </span>
           )}
         </div>
 
         {doc && (
           <>
-            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+            <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 sm:gap-y-1">
               {FLAGS.map((f) => (
                 <Checkbox
                   key={f.key}
@@ -230,7 +233,7 @@ export function OrderDocumentsCard({
             )}
 
             {canEdit && dirty && (
-              <div className="mt-2 flex items-center gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button size="sm" disabled={busy} onClick={() => flags.mutate({ kind, patch: view })}>
                   {flags.isPending ? 'Saving…' : 'Save'}
                 </Button>
@@ -251,9 +254,9 @@ export function OrderDocumentsCard({
             {doc.signatures.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {doc.signatures.map((s) => (
-                  <li key={s.leg} className="flex items-center gap-2 text-[11px]">
+                  <li key={s.leg} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
                     <Icon name="check" size={13} />
-                    <span>
+                    <span className="min-w-0 break-words">
                       Signed at {s.leg === 'PICKUP' ? 'pickup' : 'dropoff'} · {when(s.capturedAt)}
                     </span>
                     {s.signedUrl && (
@@ -274,7 +277,7 @@ export function OrderDocumentsCard({
         )}
 
         {canEdit && (
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2 flex flex-wrap gap-2">
             <input
               ref={(el) => {
                 inputs.current[kind] = el;

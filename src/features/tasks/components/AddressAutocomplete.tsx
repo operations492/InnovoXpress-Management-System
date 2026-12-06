@@ -369,7 +369,7 @@ function AddressPickerModal({
           {results.length > 0 && (
             <ul
               role="listbox"
-              className="absolute z-[1000] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-popover shadow-lg"
+              className="absolute z-[1000] mt-1 max-h-[45dvh] w-full overflow-auto overscroll-contain rounded-lg border border-border bg-popover shadow-lg sm:max-h-56"
             >
               {results.map((s) => (
                 <li key={s.id}>
@@ -379,8 +379,10 @@ function AddressPickerModal({
                     onClick={() => applySuggestion(s)}
                     className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left hover:bg-accent"
                   >
-                    <span className="text-sm text-foreground">{s.label}</span>
-                    {s.sub && <span className="text-xs text-muted-foreground">{s.sub}</span>}
+                    <span className="max-w-full break-words text-sm text-foreground">{s.label}</span>
+                    {s.sub && (
+                      <span className="max-w-full break-words text-xs text-muted-foreground">{s.sub}</span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -389,7 +391,7 @@ function AddressPickerModal({
         </div>
 
         {/* structured fields — auto-filled, still editable */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <SmallField
             label="City"
             value={draft.city}
@@ -416,10 +418,13 @@ function AddressPickerModal({
           are measured against the search dropdown next to them and win, so the
           suggestions render UNDER the map. Containing them here means the
           dropdown only has to beat its own siblings.
+
+          Shorter on phones, where the picker is a bottom sheet: a 300px map
+          there pushes the coordinate row and notes below the fold.
         */}
         <div
           className={cn(
-            'isolate h-[300px] w-full overflow-hidden rounded-lg border',
+            'isolate h-[220px] w-full overflow-hidden rounded-lg border sm:h-[300px]',
             pinned ? 'border-border' : 'border-danger/40',
           )}
         >

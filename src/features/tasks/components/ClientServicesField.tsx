@@ -156,9 +156,12 @@ export function ClientServicesField({
             />
           </button>
         </PopoverTrigger>
+        {/* The min width is capped at the viewport, so on a 360px phone the
+            panel narrows instead of running off the screen. */}
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width) min-w-[340px] gap-0 p-0"
+          collisionPadding={8}
+          className="w-(--radix-popover-trigger-width) min-w-[min(340px,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] gap-0 p-0"
         >
         <div className="flex flex-col">
           <div className="border-b border-border p-2">
@@ -171,7 +174,7 @@ export function ClientServicesField({
             />
           </div>
 
-          <div className="max-h-[300px] overflow-y-auto overscroll-contain">
+          <div className="max-h-[40dvh] overflow-y-auto overscroll-contain sm:max-h-[300px]">
             {loading ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">Loading…</p>
             ) : (
@@ -226,11 +229,11 @@ export function ClientServicesField({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border px-3 py-2">
-            <span className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2">
+            <span className="min-w-0 truncate font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
               {count} selected
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Button variant="ghost" size="sm" onClick={() => onChange([])} disabled={count === 0}>
                 Clear all
               </Button>
@@ -259,7 +262,7 @@ export function ClientServicesField({
                     : 'border-primary/25 bg-primary/10 text-primary',
                 )}
               >
-                <span className="max-w-[180px] truncate">
+                <span className="min-w-0 max-w-[180px] truncate">
                   {nameOf(id)}
                   {orphan && ' · no longer offered'}
                 </span>
@@ -268,7 +271,9 @@ export function ClientServicesField({
                   aria-label={`Remove ${nameOf(id)}`}
                   disabled={disabled}
                   onClick={() => toggle(id, false)}
-                  className="grid size-4 shrink-0 place-items-center rounded-full opacity-70 transition-colors hover:bg-primary/20 hover:opacity-100"
+                  /* The after: box widens the touch target on phones without
+                     growing the 22px chip. */
+                  className="relative grid size-4 shrink-0 place-items-center rounded-full opacity-70 transition-colors hover:bg-primary/20 hover:opacity-100 max-md:after:absolute max-md:after:-inset-2"
                 >
                   <Icon name="x" size={11} />
                 </button>
@@ -301,7 +306,7 @@ function Option({
   onToggle: (id: string, on: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 transition-colors hover:bg-muted">
+    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-muted md:py-1.5">
       <Checkbox checked={checked} onChange={(e) => onToggle(r.id, e.target.checked)} />
       <span className="min-w-0 flex-1 truncate text-sm text-foreground">{r.name}</span>
       <span className="shrink-0 font-mono text-xs text-muted-foreground">{money(r.rate)}</span>

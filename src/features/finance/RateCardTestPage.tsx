@@ -146,30 +146,30 @@ export function RateCardTestPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="px-4 pt-4">
+      <div className="px-3 pt-3 sm:px-4 sm:pt-4">
         <button
           type="button"
           onClick={() => navigate('/finance/rate-cards')}
-          className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center font-mono text-[11px] text-muted-foreground hover:text-foreground max-sm:min-h-9"
         >
           ← Rate cards
         </button>
       </div>
 
-      <div className="flex items-baseline gap-3 px-4 pt-2 pb-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-2 pb-3 sm:px-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Test price
         </h1>
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="min-w-0 break-words font-mono text-[11px] text-muted-foreground">
           {card.data
             ? `${card.data.name} · ${card.data.client.name} · ${card.data.zoneList.name} · ${card.data.validFrom.slice(0, 10)} → ${card.data.validTo.slice(0, 10)}`
             : 'Loading…'}
         </span>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-4 overflow-auto p-4 lg:grid-cols-2">
+      <div className="grid min-h-0 flex-1 gap-4 overflow-auto p-3 sm:p-4 lg:grid-cols-2">
         {/* ------------------------------------------------------- the job */}
-        <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-[var(--elevation-1)]">
+        <div className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] sm:p-4">
           <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
             The job
           </p>
@@ -252,7 +252,7 @@ export function RateCardTestPage() {
               {onCard.map((s) => (
                 <label
                   key={s.id}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 hover:bg-muted"
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 hover:bg-muted max-sm:min-h-9"
                 >
                   <Checkbox
                     checked={picked.has(s.id)}
@@ -267,7 +267,7 @@ export function RateCardTestPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               size="sm"
@@ -291,7 +291,7 @@ export function RateCardTestPage() {
         </div>
 
         {/* -------------------------------------------------- the receipt */}
-        <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-[var(--elevation-1)]">
+        <div className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] sm:p-4">
           <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
             What it would cost
           </p>
@@ -340,7 +340,7 @@ export function RateCardTestPage() {
                     dangerouslySetInnerHTML={{ __html: receiptHtml(quote, meta) }}
                   />
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="utility"
                       size="sm"

@@ -83,12 +83,19 @@ export function CreateRouteModal({
       width={520}
       footer={
         <>
-          <Button variant="utility" size="sm" onClick={onClose} disabled={pending}>
+          <Button
+            variant="utility"
+            size="sm"
+            className="max-sm:h-9"
+            onClick={onClose}
+            disabled={pending}
+          >
             Cancel
           </Button>
           <Button
             variant="primary"
             size="sm"
+            className="max-sm:h-9"
             disabled={!canSave}
             onClick={() =>
               driverId &&
@@ -146,7 +153,9 @@ export function CreateRouteModal({
             </span>
           </span>
 
-          <div className="flex max-h-[190px] flex-col gap-0.5 overflow-y-auto">
+          {/* Capped from sm up only: on a phone the sheet body already scrolls,
+              and a scroll box inside a scroll box is hard to drag through. */}
+          <div className="flex flex-col gap-0.5 sm:max-h-[190px] sm:overflow-y-auto">
             {available.map((d) => {
               const selected = driverId === d.id;
               return (
@@ -170,7 +179,7 @@ export function CreateRouteModal({
                   </span>
                   <Avatar name={d.name} size={28} />
                   <span className="ix-clip flex-1 text-[13px] text-foreground">{d.name}</span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
                     {d.assignedCount} active
                   </span>
                 </button>

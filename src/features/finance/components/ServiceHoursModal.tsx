@@ -63,13 +63,13 @@ export function Window({
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 [&>*]:min-w-0">
         <Input
           type="time"
           value={from ?? ''}
           onChange={(e) => onChange(clean(e.target.value), to)}
         />
-        <span className="text-xs text-muted-foreground">to</span>
+        <span className="shrink-0 text-xs text-muted-foreground">to</span>
         <Input type="time" value={to ?? ''} onChange={(e) => onChange(from, clean(e.target.value))} />
       </div>
     </div>

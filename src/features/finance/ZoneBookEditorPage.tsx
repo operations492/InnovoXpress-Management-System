@@ -71,7 +71,7 @@ export function ZoneBookEditorPage() {
 
   if (list.isError) {
     return (
-      <div className="flex flex-col gap-3 p-6">
+      <div className="flex flex-col gap-3 p-4 sm:p-6">
         <p className="text-sm text-muted-foreground">Zone list not found.</p>
         <Button variant="utility" size="sm" onClick={() => navigate('/finance/service-zones')}>
           Back to Service Zones
@@ -82,18 +82,18 @@ export function ZoneBookEditorPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="px-4 pt-4">
+      <div className="px-3 pt-2 sm:px-4 sm:pt-4">
         <button
           type="button"
           onClick={() => navigate('/finance/service-zones')}
-          className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+          className="inline-flex min-h-9 items-center font-mono text-[11px] text-muted-foreground hover:text-foreground sm:min-h-0"
         >
           ← Zone lists
         </button>
       </div>
 
-      <div className="flex items-baseline gap-3 px-4 pt-2 pb-2">
-        <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-1 pb-2 sm:px-4 sm:pt-2">
+        <h1 className="min-w-0 break-words font-display text-[22px] font-bold tracking-tight text-foreground">
           {list.data?.name ?? 'Loading…'}
         </h1>
         <span className="font-mono text-[11px] text-muted-foreground">
@@ -101,11 +101,11 @@ export function ZoneBookEditorPage() {
         </span>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         {/* Zones */}
         <div className="w-full shrink-0 lg:w-[340px]">
-          <div className="flex h-full min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card lg:h-[calc(100vh-220px)]">
-            <div className="flex items-center gap-2 border-b bg-muted px-3 py-2.5">
+          <div className="flex h-full max-h-[60dvh] min-h-[320px] flex-col overflow-hidden rounded-xl border bg-card sm:min-h-[440px] lg:h-[calc(100dvh-220px)] lg:max-h-none">
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted px-3 py-2.5">
               <span className="flex-1 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                 Zones
               </span>
@@ -178,7 +178,7 @@ export function ZoneBookEditorPage() {
                         type="button"
                         aria-label={`Delete ${z.name}`}
                         onClick={() => remove.mutate(z.id)}
-                        className="text-muted-foreground hover:text-destructive"
+                        className="grid size-9 shrink-0 place-items-center text-muted-foreground hover:text-destructive sm:size-auto"
                       >
                         <Icon name="trash" size={14} />
                       </button>
@@ -192,7 +192,7 @@ export function ZoneBookEditorPage() {
 
         {/* Codes */}
         <div className="min-w-0 flex-1">
-          <div className="flex h-full min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card lg:h-[calc(100vh-220px)]">
+          <div className="flex h-full min-h-[320px] flex-col overflow-hidden rounded-xl border bg-card sm:min-h-[440px] lg:h-[calc(100dvh-220px)]">
             {selected ? (
               <CodesPanel
                 key={selected.id}
@@ -296,19 +296,19 @@ function CodesPanel({ listId, zone, onChanged }: CodesPanelProps) {
 
   return (
     <>
-      <div className="flex items-center gap-2.5 border-b bg-accent px-4 py-3">
-        <span className="rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+      <div className="flex items-center gap-2.5 border-b bg-accent px-3 py-3 sm:px-4">
+        <span className="shrink-0 rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
           Zone
         </span>
         <h2 className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight text-foreground">
           {zone.name}
         </h2>
-        <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+        <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
           {typed.length} typed · {drawn.length} drawn
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">
             Postal codes — comma separated
@@ -360,7 +360,7 @@ function CodesPanel({ listId, zone, onChanged }: CodesPanelProps) {
             <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
               From the map
             </p>
-            <p className="mt-1 font-mono text-[11px] text-foreground">
+            <p className="mt-1 break-words font-mono text-[11px] text-foreground">
               {drawn.map((c) => c.code).join(', ')}
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
@@ -370,7 +370,7 @@ function CodesPanel({ listId, zone, onChanged }: CodesPanelProps) {
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3">
+      <div className="flex items-center gap-2 border-t bg-muted/40 px-3 py-3 sm:px-4">
         <Button
           variant="utility"
           size="sm"

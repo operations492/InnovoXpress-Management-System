@@ -26,7 +26,7 @@ interface ViewTaskModalProps {
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex gap-3 py-1.5 text-sm">
-      <span className="w-[140px] shrink-0 text-muted-foreground">{label}</span>
+      <span className="w-[108px] shrink-0 text-muted-foreground sm:w-[140px]">{label}</span>
       <span className="min-w-0 text-body">{children}</span>
     </div>
   );
@@ -141,7 +141,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
       {tab === 'pod' ? (
         <PodPanel consignmentId={task.id} orderNo={task.orderNo || task.id} />
       ) : (
-      <div className="grid grid-cols-[1.4fr_1fr] items-start gap-4">
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* Left */}
         <div className="flex flex-col gap-4">
           <Card title="Task Details">

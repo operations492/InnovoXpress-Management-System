@@ -28,24 +28,32 @@ export function SelectionBar({
   if (count === 0) return null;
 
   return (
-    <div className="pointer-events-auto flex items-center gap-2 rounded-xl border bg-card/95 px-3 py-2 shadow-lg backdrop-blur">
-      <span className="text-sm font-semibold text-foreground tabular-nums">
+    // Phones: the count takes its own line and the three actions share the next,
+    // so the bar fits a ~360px map instead of running off both edges.
+    <div className="pointer-events-auto flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded-xl border bg-card/95 px-3 py-2 shadow-lg backdrop-blur">
+      <span className="text-sm font-semibold text-foreground tabular-nums max-sm:w-full max-sm:text-center">
         {count} selected
       </span>
 
-      <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+      <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
 
-      <Button variant="utility" size="sm" onClick={onAssign} disabled={busy}>
+      <Button variant="utility" size="sm" className="max-sm:h-9" onClick={onAssign} disabled={busy}>
         <Icon name="user" size={14} />
         Assign
       </Button>
 
-      <Button variant="utility" size="sm" onClick={onCreateRoute} disabled={busy || routable < 2}>
+      <Button
+        variant="utility"
+        size="sm"
+        className="max-sm:h-9"
+        onClick={onCreateRoute}
+        disabled={busy || routable < 2}
+      >
         <Icon name="navigation" size={14} />
         Create route
       </Button>
 
-      <Button variant="ghost" size="sm" onClick={onClear} disabled={busy}>
+      <Button variant="ghost" size="sm" className="max-sm:h-9" onClick={onClear} disabled={busy}>
         Unselect
       </Button>
     </div>

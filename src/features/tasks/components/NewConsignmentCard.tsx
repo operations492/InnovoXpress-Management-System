@@ -101,26 +101,42 @@ export function NewConsignmentCard({ open, onClose, onCreate }: Props) {
       width={1180}
       title="New consignment"
       footer={
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onClose}>
+        /*
+          Wraps below 1024px; from lg up it is the single row it always was. While
+          wrapped, the "Still needed" list takes its own line above the buttons, and
+          the two save buttons travel together (ml-auto keeps them right-aligned
+          whichever line they land on).
+        */
+        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+          <Button variant="ghost" size="sm" className="max-md:h-9" onClick={onClose}>
             Discard
           </Button>
           {!canSave && (
-            <span className="text-xs text-muted-foreground">Still needed: {blockers.join(', ')}</span>
+            <span className="min-w-0 text-xs text-muted-foreground max-lg:order-first max-lg:basis-full">
+              Still needed: {blockers.join(', ')}
+            </span>
           )}
-          <div className="flex-1" />
-          <Button variant="utility" size="sm" disabled={!canSave || saving} onClick={saveAnother}>
-            Save &amp; new
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!canSave || saving}
-            onClick={saveClose}
-            leadingIcon={<CheckIcon />}
-          >
-            {saving ? 'Saving…' : 'Save consignment'}
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            <Button
+              variant="utility"
+              size="sm"
+              className="max-md:h-9"
+              disabled={!canSave || saving}
+              onClick={saveAnother}
+            >
+              Save &amp; new
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              className="max-md:h-9"
+              disabled={!canSave || saving}
+              onClick={saveClose}
+              leadingIcon={<CheckIcon />}
+            >
+              {saving ? 'Saving…' : 'Save consignment'}
+            </Button>
+          </div>
         </div>
       }
     >

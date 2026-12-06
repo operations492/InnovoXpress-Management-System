@@ -29,7 +29,7 @@ function GroupIcon({ name, title, onClick }: { name: IconName; title: string; on
 export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }: TaskToolbarProps) {
   if (selectedCount > 0) {
     return (
-      <div className="flex items-center gap-3 border-b bg-muted px-4 py-2">
+      <div className="flex items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
         <Button size="sm" variant="utility" leadingIcon={<Icon name="user" size={15} />} onClick={actions.onAssign}>
           Assign
         </Button>
@@ -52,7 +52,7 @@ export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }
   }
 
   return (
-    <div className="flex items-center gap-3 border-b px-4 py-2">
+    <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 sm:gap-3 sm:px-4">
       <div className="inline-flex items-center gap-0.5 rounded-md border border-input p-0.5">
         <GroupIcon name="user" title="Assign" onClick={actions.onAssign} />
         <GroupIcon name="pencil" title="Edit" onClick={actions.onEditFirst} />
@@ -65,7 +65,7 @@ export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }
         <span className="font-semibold text-foreground">{totals.count} Tasks</span>
       </div>
 
-      <div className="w-[220px]">
+      <div className="w-full sm:w-[220px]">
         <Input
           icon={<Icon name="search" size={15} />}
           placeholder="Search in table"

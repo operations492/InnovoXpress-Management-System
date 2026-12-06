@@ -279,7 +279,9 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
           role="dialog"
           aria-label={`Choose ${label}`}
           className={cn(
-            'absolute z-[60] w-max rounded-lg border bg-popover p-3 shadow-lg',
+            // Capped to the viewport so a 360px phone never gets a panel wider
+            // than the screen; the calendar scrolls inside it if it must.
+            'absolute z-[60] w-max max-w-[calc(100vw-1rem)] overflow-x-auto rounded-lg border bg-popover p-3 shadow-lg',
             alignRight ? 'right-0' : 'left-0',
             dropUp ? 'bottom-full mb-1' : 'top-full mt-1',
           )}
@@ -319,7 +321,7 @@ export function DateTimeField({ label, value, onChange, notBefore }: DateTimeFie
             />
           </div>
 
-          <div className="mt-3 flex justify-end gap-2 border-t pt-3">
+          <div className="mt-3 flex justify-end gap-2 border-t pt-3 max-md:[&_button]:min-h-9">
             <Button variant="utility" size="sm" onClick={() => setOpen(false)}>
               Cancel
             </Button>

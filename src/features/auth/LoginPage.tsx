@@ -38,8 +38,11 @@ export function LoginPage({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="w-full max-w-[380px]">
+    // `m-auto` on the card centres it while there is room and collapses to zero
+    // when there is not (short phone, keyboard open), so the top is never cut off
+    // the way `items-center` would cut it — the page simply scrolls instead.
+    <div className="flex min-h-dvh overflow-y-auto bg-background px-4 py-8 sm:py-10">
+      <div className="m-auto w-full max-w-[380px]">
         <div className="mb-6 text-center">
           {/* The logo IS the heading: it already spells the company name. */}
           <h1 className="flex justify-center">

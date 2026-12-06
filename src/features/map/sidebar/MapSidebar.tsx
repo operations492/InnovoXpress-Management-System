@@ -67,7 +67,7 @@ export function MapSidebar({
   const allSelected = taskPins.length > 0 && selectedHere === taskPins.length;
 
   return (
-    <aside className="flex w-80 flex-none flex-col border-l bg-card">
+    <aside className="flex w-full flex-none flex-col border-t bg-card max-md:h-[45%] md:w-80 md:border-t-0 md:border-l">
       {/* TASKS | DRIVERS */}
       <div className="flex flex-none border-b">
         {(['tasks', 'drivers'] as const).map((tab) => (

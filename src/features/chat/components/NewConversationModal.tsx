@@ -80,7 +80,7 @@ export function NewConversationModal({ open, onClose, onOpened }: Props) {
       }
       footer={
         tab === 'space' ? (
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2 max-md:[&>button]:min-h-9">
             <Button variant="ghost" onClick={close}>
               Cancel
             </Button>
@@ -117,14 +117,14 @@ export function NewConversationModal({ open, onClose, onOpened }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() => void startDirect(p.id)}
-                  className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-muted disabled:opacity-50"
+                  className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-muted disabled:opacity-50"
                 >
                   <Avatar name={p.name} size={28} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-foreground">{p.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
                   </span>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+                  <span className="flex-none whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                     {p.role}
                   </span>
                 </button>
@@ -149,7 +149,7 @@ export function NewConversationModal({ open, onClose, onOpened }: Props) {
             </span>
             <ul className="max-h-56 overflow-y-auto rounded-md border p-1">
               {people.map((p) => (
-                <li key={p.id} className="px-1 py-1">
+                <li key={p.id} className="min-w-0 px-1 py-1 max-md:py-2">
                   <Checkbox
                     checked={picked.includes(p.id)}
                     label={p.name}

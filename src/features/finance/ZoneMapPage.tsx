@@ -335,17 +335,17 @@ export function ZoneMapPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="px-4 pt-4">
+      <div className="px-3 pt-2 sm:px-4 sm:pt-4">
         <button
           type="button"
           onClick={() => navigate(`/finance/service-zones/${bookId}`)}
-          className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+          className="inline-flex min-h-9 items-center text-left font-mono text-[11px] text-muted-foreground hover:text-foreground sm:min-h-0"
         >
           ← {list.data?.name ?? 'Zone list'}
         </button>
       </div>
 
-      <div className="flex items-baseline gap-3 px-4 pt-2 pb-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-1 pb-2 sm:px-4 sm:pt-2 sm:pb-3">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Zone Map
         </h1>
@@ -354,7 +354,7 @@ export function ZoneMapPage() {
         </span>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         <div className="w-full shrink-0 lg:w-[320px]">
           <div className="flex flex-col overflow-hidden rounded-xl border bg-card">
             <div className="border-b bg-muted px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
@@ -381,7 +381,7 @@ export function ZoneMapPage() {
                     )}
                   >
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{z.name}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                       {z.codeCount}
                     </span>
                   </button>
@@ -424,7 +424,7 @@ export function ZoneMapPage() {
                               type="button"
                               aria-label={`Zoom to area ${a.part}`}
                               onClick={() => flyToArea(parts(working)[i])}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="grid size-9 shrink-0 place-items-center text-muted-foreground hover:text-foreground sm:size-auto"
                             >
                               <Icon name="search" size={12} />
                             </button>
@@ -432,7 +432,7 @@ export function ZoneMapPage() {
                               type="button"
                               aria-label={`Remove area ${a.part}`}
                               onClick={() => dropArea(i)}
-                              className="text-muted-foreground hover:text-destructive"
+                              className="grid size-9 shrink-0 place-items-center text-muted-foreground hover:text-destructive sm:size-auto"
                             >
                               <Icon name="x" size={12} />
                             </button>
@@ -460,7 +460,7 @@ export function ZoneMapPage() {
                     </div>
 
                     {preview && preview.conflicts.length > 0 && (
-                      <p className="text-[11px] text-amber-600">
+                      <p className="break-words text-[11px] text-amber-600">
                         Already in another zone and not available:{' '}
                         {preview.conflicts.map((c) => `${c.code} (${c.zoneName})`).join(', ')}
                       </p>
@@ -526,7 +526,7 @@ export function ZoneMapPage() {
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="h-[calc(100vh-220px)] min-h-[420px] overflow-hidden rounded-xl border bg-card">
+          <div className="isolate h-[60dvh] min-h-[320px] overflow-hidden rounded-xl border bg-card lg:h-[calc(100dvh-220px)] lg:min-h-[420px]">
             <MapContainer
               ref={mapRef}
               center={CANADA_CENTER}
@@ -559,7 +559,7 @@ export function ZoneMapPage() {
       </div>
 
       {!selected && (
-        <p className="px-4 pb-4 text-[11px] text-muted-foreground">
+        <p className="px-3 pb-3 text-[11px] text-muted-foreground sm:px-4 sm:pb-4">
           <Icon name="navigation" size={12} /> Pick a zone on the left before drawing.
         </p>
       )}

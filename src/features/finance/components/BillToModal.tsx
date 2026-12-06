@@ -113,7 +113,7 @@ export function BillToModal({
         <Row label="Address 2">
           <Input placeholder="Unit, suite, building" {...field('line2')} />
         </Row>
-        <div className="grid grid-cols-[1fr_90px_110px] gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_90px_110px]">
           <Row label="City">
             <Input placeholder="Toronto" {...field('city')} />
           </Row>

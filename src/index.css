@@ -256,3 +256,28 @@ body,
     @apply font-sans;
   }
 }
+/*
+ * Phones. iOS Safari zooms the whole page when a text field under 16px gets
+ * focus, and then leaves it zoomed — every input in this console is 13–14px.
+ * 16px on small screens only keeps desktop density unchanged. Unlayered on
+ * purpose: unlayered rules beat Tailwind's layered utilities without !important.
+ */
+@media (max-width: 639px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* No 300ms double-tap-to-zoom wait on buttons and links. */
+button,
+a,
+[role='button'] {
+  touch-action: manipulation;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}

@@ -39,7 +39,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex cursor-pointer items-center justify-between gap-3 border-b border-border/60 py-2.5 last:border-0">
-      <span className="text-sm text-foreground">{label}</span>
+      <span className="min-w-0 text-sm text-foreground">{label}</span>
       <Switch checked={checked} onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
@@ -76,16 +76,16 @@ export function ServiceLevelDetailPanel({ level, mode, busy, onSubmit, onDelete 
     <div className="flex h-full flex-col">
       {/* Header rib */}
       <div className="flex items-center gap-2.5 border-b bg-accent px-4 py-3">
-        <span className="rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+        <span className="shrink-0 rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
           Level
         </span>
         <h2 className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight text-foreground">
           {trimmed || 'Service level'}
         </h2>
-        {!level.active && <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Retired</span>}
+        {!level.active && <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Retired</span>}
       </div>
 
-      <div className="flex flex-1 flex-col gap-5 overflow-auto p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-4">
         <section className="flex flex-col gap-3">
           <Eyebrow>Identity</Eyebrow>
           <Field label="Service name *">
@@ -111,7 +111,7 @@ export function ServiceLevelDetailPanel({ level, mode, busy, onSubmit, onDelete 
       </div>
 
       {/* Footer */}
-      <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-4 py-3 lg:flex-nowrap">
         {deletable && (
           <Button
             variant="ghost"

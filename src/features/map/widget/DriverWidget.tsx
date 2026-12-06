@@ -25,7 +25,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return (
     <div className="flex gap-2 py-0.5 text-xs">
       <span className="w-[74px] shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-foreground">{children}</span>
+      <span className="min-w-0 break-words text-foreground">{children}</span>
     </div>
   );
 }
@@ -57,8 +57,8 @@ export function DriverWidget({
   const moving = kmh != null && kmh >= 4;
 
   return (
-    <div className="w-[248px] rounded-xl border bg-card p-3 shadow-[var(--elevation-1)]">
-      <div className="mb-2.5 flex items-start gap-2.5">
+    <div className="max-h-[calc(100dvh-1.5rem)] w-[248px] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border bg-card p-3 shadow-[var(--elevation-1)]">
+      <div className="mb-2.5 flex items-start gap-2.5 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9">
         <Avatar
           name={position.name}
           src={driver?.photoUrl ?? null}
@@ -110,7 +110,7 @@ export function DriverWidget({
       <Button
         variant="utility"
         size="sm"
-        className="w-full"
+        className="w-full max-md:min-h-9"
         onClick={() => onShowTasks(position.driverId)}
       >
         Show their tasks

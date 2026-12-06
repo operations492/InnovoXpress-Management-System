@@ -94,7 +94,9 @@ export function DriverProximityMap({
   return (
     <div
       ref={shellRef}
-      className="relative h-full min-h-[300px] w-full overflow-hidden rounded-xl border border-border"
+      // The floor drops below lg so the parent's shorter phone height wins; it is
+      // still a definite size, which is all the measurement gate above needs.
+      className="relative h-full min-h-[240px] w-full overflow-hidden rounded-xl border border-border lg:min-h-[300px]"
     >
       {measured && (
       <MapContainer
@@ -169,13 +171,13 @@ export function DriverProximityMap({
       )}
 
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
-        <span className="pointer-events-auto rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm">
+        <span className="pointer-events-auto min-w-0 truncate rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm">
           {plotted.length} of {drivers.length} located
         </span>
         <Button
           variant="utility"
           size="sm"
-          className="pointer-events-auto"
+          className="pointer-events-auto shrink-0 max-md:h-9"
           onClick={() => fitRef.current?.()}
         >
           <Icon name="pin" size={13} />

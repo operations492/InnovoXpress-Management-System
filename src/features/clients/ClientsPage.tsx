@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { addressLine, canDelete, type Client } from '@/domain/client';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useAuth } from '@/state/AuthProvider';
 import { useClientsStore } from '@/store/ClientsProvider';
 import {
@@ -29,6 +30,7 @@ export function ClientsPage() {
   const { user: me } = useAuth();
   const store = useClientsStore();
   const actions = useClientActions();
+  const phone = useMediaQuery(PHONE_QUERY);
 
   const [q, setQ] = useState('');
   const [showInactive, setShowInactive] = useState(false);
@@ -47,6 +49,28 @@ export function ClientsPage() {
     });
   }, [store.clients, q, showInactive]);
 
+  /** The per-client handlers, shared by the table row's menu and the phone card's buttons. */
+  const handlersFor = useCallback(
+    (c: Client): ClientActionHandlers => ({
+      onEdit: () => setDialog({ mode: 'edit', client: c }),
+      onToggleActive: () => void actions.setActive(c, !c.active),
+      onDelete: () => setConfirm(c),
+    }),
+    [actions],
+  );
+
+  /** One action menu per client, for the table row. */
+  const renderActions = useCallback(
+    (c: Client) => <RowActions client={c} {...handlersFor(c)} />,
+    [handlersFor],
+  );
+
+  /** The same actions as visible buttons for the phone card — a lone "▾" there is undiscoverable. */
+  const renderCardActions = useCallback(
+    (c: Client) => <CardActions client={c} {...handlersFor(c)} />,
+    [handlersFor],
+  );
+
   const columns = useMemo<ColumnDef<Client>[]>(
     () => [
       {
@@ -62,35 +86,18 @@ export function ClientsPage() {
       {
         key: 'address',
         header: 'Billing address',
-        render: (c) => {
-          const line = addressLine(c);
-          return line ? (
-            <span className="block max-w-[420px] truncate text-[12.5px] text-body" title={line}>
-              {line}
-            </span>
-          ) : (
-            <span className="text-[12.5px] text-muted-foreground">
-              No billing address
-            </span>
-          );
-        },
+        render: (c) => (
+          <BillingAddress
+            client={c}
+            lineClassName="block max-w-[220px] truncate text-[12.5px] text-body sm:max-w-[420px]"
+          />
+        ),
       },
       {
         key: 'status',
         header: 'Status',
         width: 110,
-        render: (c) =>
-          c.active ? (
-            <span className="flex items-center gap-1.5 text-[12.5px] text-success">
-              <span className="inline-block size-2 rounded-full bg-success" />
-              Active
-            </span>
-          ) : (
-            <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-              <span className="inline-block size-2 rounded-full bg-muted-foreground/50" />
-              Inactive
-            </span>
-          ),
+        render: (c) => <ClientStatus client={c} />,
       },
       {
         key: 'usageCount',
@@ -106,17 +113,10 @@ export function ClientsPage() {
         header: '',
         width: 56,
         align: 'right',
-        render: (c) => (
-          <RowActions
-            client={c}
-            onEdit={() => setDialog({ mode: 'edit', client: c })}
-            onToggleActive={() => void actions.setActive(c, !c.active)}
-            onDelete={() => setConfirm(c)}
-          />
-        ),
+        render: (c) => renderActions(c),
       },
     ],
-    [actions],
+    [renderActions],
   );
 
   /**
@@ -125,8 +125,8 @@ export function ClientsPage() {
    */
   if (me.role !== 'admin') {
     return (
-      <div className="p-6">
-        <div className="mx-auto max-w-md rounded-xl border border-border bg-card p-8 text-center">
+      <div className="p-3 sm:p-6">
+        <div className="mx-auto max-w-md rounded-xl border border-border bg-card p-6 text-center sm:p-8">
           <Icon name="building" size={22} />
           <h1 className="mt-3 font-display text-[17px] font-bold text-foreground">Not available</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
@@ -138,9 +138,10 @@ export function ClientsPage() {
   }
 
   const inactiveCount = store.clients.filter((c) => !c.active).length;
+  const emptyText = q.trim() ? 'No client matches that search.' : 'No clients yet.';
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-3 sm:p-4">
       <div>
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Clients
@@ -151,8 +152,8 @@ export function ClientsPage() {
       </div>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-4 py-3">
-          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-3 sm:px-4">
+          <span className="min-w-0 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
             {rows.length} {rows.length === 1 ? 'client' : 'clients'}
             {inactiveCount > 0 && !showInactive ? ` · ${inactiveCount} inactive hidden` : ''}
           </span>
@@ -167,12 +168,15 @@ export function ClientsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-2">
-          <Input
-            icon={<Icon name="search" size={15} />}
-            placeholder="Search name or code"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+          {/* Full row on phones; `contents` from sm up leaves the desktop layout untouched. */}
+          <div className="w-full sm:contents">
+            <Input
+              icon={<Icon name="search" size={15} />}
+              placeholder="Search name or code"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
           <Button
             variant={showInactive ? 'primary' : 'utility'}
             size="sm"
@@ -183,17 +187,25 @@ export function ClientsPage() {
         </div>
 
         {store.error ? (
-          <p role="alert" className="p-6 text-center text-[13px] text-danger">
+          <p role="alert" className="p-4 text-center text-[13px] text-danger sm:p-6">
             Could not load clients: {store.error.message}
           </p>
         ) : store.loading ? (
-          <p className="p-6 text-center text-[13px] text-muted-foreground">Loading…</p>
+          <p className="p-4 text-center text-[13px] text-muted-foreground sm:p-6">Loading…</p>
+        ) : phone ? (
+          /* Phones get cards: in the table the actions and most columns sit off-screen
+             to the right. `phone` is false in jsdom, so tests keep seeing the table. */
+          rows.length === 0 ? (
+            <p className="p-4 text-center text-[13px] text-muted-foreground">{emptyText}</p>
+          ) : (
+            <ClientCardList rows={rows} renderActions={renderCardActions} />
+          )
         ) : (
           <DataTable
             columns={columns}
             rows={rows}
             rowKey={(c: Client) => c.id}
-            emptyText={q.trim() ? 'No client matches that search.' : 'No clients yet.'}
+            emptyText={emptyText}
           />
         )}
       </div>
@@ -235,6 +247,122 @@ export function ClientsPage() {
   );
 }
 
+/** Billing address line, or a muted placeholder. Shared by the table cell and the phone card. */
+function BillingAddress({ client, lineClassName }: { client: Client; lineClassName: string }) {
+  const line = addressLine(client);
+  return line ? (
+    <span className={lineClassName} title={line}>
+      {line}
+    </span>
+  ) : (
+    <span className="text-[12.5px] text-muted-foreground">No billing address</span>
+  );
+}
+
+/** Active / Inactive dot. Shared by the table cell and the phone card. */
+function ClientStatus({ client }: { client: Client }) {
+  return client.active ? (
+    <span className="flex items-center gap-1.5 text-[12.5px] text-success">
+      <span className="inline-block size-2 rounded-full bg-success" />
+      Active
+    </span>
+  ) : (
+    <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+      <span className="inline-block size-2 rounded-full bg-muted-foreground/50" />
+      Inactive
+    </span>
+  );
+}
+
+/** The phone layout: the table's columns stacked into one card per client. */
+function ClientCardList({
+  rows,
+  renderActions,
+}: {
+  rows: Client[];
+  renderActions: (c: Client) => ReactNode;
+}) {
+  return (
+    <ul className="flex flex-col gap-2 p-2">
+      {rows.map((c) => (
+        <li key={c.id} className="rounded-lg border bg-card p-3 text-[12.5px] shadow-xs">
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold text-foreground">{c.name}</div>
+              <div className="font-mono text-[11px] text-muted-foreground">{c.code}</div>
+            </div>
+            <div className="shrink-0">
+              <ClientStatus client={c} />
+            </div>
+          </div>
+          <div className="mt-2 flex min-w-0 flex-col gap-0.5">
+            <BillingAddress client={c} lineClassName="block truncate text-body" />
+            <div className="truncate text-muted-foreground">
+              Orders{' '}
+              <span className="font-mono tabular-nums text-body">{c.usageCount}</span>
+            </div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t pt-2">
+            {renderActions(c)}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type ClientActionHandlers = {
+  onEdit: () => void;
+  onToggleActive: () => void;
+  onDelete: () => void;
+};
+
+/**
+ * Labels, hints and the delete gate for one client — the single source for both
+ * the table's menu and the phone card's buttons, so the two can never disagree.
+ */
+function actionRules(client: Client) {
+  const deletable = canDelete(client);
+  return {
+    toggleLabel: client.active ? 'Deactivate' : 'Reactivate',
+    toggleHint: client.active ? 'Hides it from the consignment form' : undefined,
+    deletable,
+    deleteHint: deletable
+      ? undefined
+      : `Used by ${client.usageCount} order(s) — deactivate instead`,
+  };
+}
+
+/** The phone card's footer: the menu's items as visible buttons, under the same rules. */
+function CardActions({
+  client,
+  onEdit,
+  onToggleActive,
+  onDelete,
+}: { client: Client } & ClientActionHandlers) {
+  const rules = actionRules(client);
+  return (
+    <>
+      <Button variant="ghost" size="sm" onClick={onEdit}>
+        Edit
+      </Button>
+      <Button variant="ghost" size="sm" title={rules.toggleHint} onClick={onToggleActive}>
+        {rules.toggleLabel}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Delete ${client.name}`}
+        disabled={!rules.deletable}
+        title={rules.deleteHint}
+        onClick={onDelete}
+      >
+        <Icon name="trash" size={14} />
+      </Button>
+    </>
+  );
+}
+
 /**
  * Module scope, not nested in the page: a component declared inside another
  * remounts on every parent render and the popover would slam shut.
@@ -244,14 +372,9 @@ function RowActions({
   onEdit,
   onToggleActive,
   onDelete,
-}: {
-  client: Client;
-  onEdit: () => void;
-  onToggleActive: () => void;
-  onDelete: () => void;
-}) {
+}: { client: Client } & ClientActionHandlers) {
   const [open, setOpen] = useState(false);
-  const deletable = canDelete(client);
+  const rules = actionRules(client);
 
   return (
     <Popover
@@ -280,8 +403,8 @@ function RowActions({
           }}
         />
         <MenuItem
-          label={client.active ? 'Deactivate' : 'Reactivate'}
-          hint={client.active ? 'Hides it from the consignment form' : undefined}
+          label={rules.toggleLabel}
+          hint={rules.toggleHint}
           onClick={() => {
             setOpen(false);
             onToggleActive();
@@ -290,12 +413,8 @@ function RowActions({
         <MenuItem
           label="Delete…"
           danger
-          disabled={!deletable}
-          hint={
-            deletable
-              ? undefined
-              : `Used by ${client.usageCount} order(s) — deactivate instead`
-          }
+          disabled={!rules.deletable}
+          hint={rules.deleteHint}
           onClick={() => {
             setOpen(false);
             onDelete();

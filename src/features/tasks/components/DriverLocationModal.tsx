@@ -48,7 +48,7 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
       width={880}
       title={`Driver live location — ${task.orderNo}`}
       footer={
-        <Button variant="utility" size="sm" onClick={onClose}>
+        <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
           Close
         </Button>
       }
@@ -66,7 +66,7 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
         {anchors.length === 0 ? (
           <EmptyMap />
         ) : (
-          <div className="h-[440px] w-full overflow-hidden rounded-xl border border-border">
+          <div className={`${MAP_HEIGHT} w-full overflow-hidden rounded-xl border border-border`}>
             <MapContainer
               center={anchors[0]}
               zoom={13}
@@ -144,7 +144,7 @@ function StatusStrip({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2">
       <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
         <Icon name="truck" size={15} />
         {task.driver || 'Unassigned'}
@@ -184,7 +184,9 @@ function StatusStrip({
 
 function EmptyMap() {
   return (
-    <div className="flex h-[440px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 text-center">
+    <div
+      className={`${MAP_HEIGHT} flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-4 text-center`}
+    >
       <Icon name="pin" size={22} />
       <p className="text-sm font-medium text-foreground">Nothing to plot yet</p>
       <p className="max-w-sm text-xs text-muted-foreground">
@@ -205,6 +207,15 @@ function Legend({ colour, label }: { colour: string; label: string }) {
 }
 
 /* ------------------------------------------------------------------ */
+
+/*
+ * One height for the map and its empty state, definite at every width (Leaflet
+ * needs that). 440px from lg up, as before. Below that it is shorter on a phone
+ * sheet, and between sm and lg it is capped by the viewport height so a landscape
+ * phone still sees the status strip and legend — Leaflet's own window-resize
+ * tracking re-measures when that cap moves.
+ */
+const MAP_HEIGHT = 'h-[300px] sm:h-[min(440px,62dvh)] lg:h-[440px]';
 
 const coord = (lat: number | null, lng: number | null): [number, number] | null =>
   lat !== null && lng !== null ? [lat, lng] : null;

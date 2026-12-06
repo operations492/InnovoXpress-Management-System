@@ -382,7 +382,10 @@ export function MapPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-58px)] min-h-0">
+    // Phones: map on top, the task/driver list underneath (a 320px sidebar
+    // beside the map would leave a phone about 70px of map). dvh so the
+    // browser's address bar does not push the list off the bottom.
+    <div className="flex h-[calc(100dvh-58px)] min-h-0 flex-col md:flex-row">
       {/*
         `isolate` is load-bearing. Leaflet gives its panes z-index 200–700 but
         leaves the container `position: relative` with no z-index, so it creates
@@ -390,7 +393,7 @@ export function MapPage() {
         they beat Radix's `z-50` dialog and the map paints over View/Edit.
         Isolating here contains Leaflet's z-indices without changing layout.
       */}
-      <section className="relative isolate min-w-0 flex-1">
+      <section className="relative isolate min-h-0 min-w-0 flex-1">
         <MapCanvas className="size-full">
           <FitBounds intent={intent} anchors={anchors} fitToken={fitToken} />
           <InvalidateOnResize />
@@ -459,7 +462,9 @@ export function MapPage() {
 
         {/* Above Leaflet's highest pane (popup, 700). Safe to be this high: the
             surrounding section is isolated, so it cannot outrank a dialog. */}
-        <div className="pointer-events-none absolute top-3 left-3 z-[800] flex flex-col items-start gap-2">
+        {/* left-[52px]: clear of Leaflet's +/- zoom control, which sits at the
+            map's top-left (10px margin + ~34px) and used to cover "All Days". */}
+        <div className="pointer-events-none absolute top-3 left-[52px] z-[800] flex max-w-[calc(100%-9.5rem)] flex-col items-start gap-2 md:max-w-none">
           <MapFilterBar state={state} dispatch={dispatch} />
 
           {meta?.truncated && (
@@ -484,7 +489,43 @@ export function MapPage() {
           )}
         </div>
 
-        <div className="pointer-events-none absolute bottom-4 left-1/2 z-[800] -translate-x-1/2">
+        {/* One bottom overlay for the traffic legend and the selection bar. Below
+            xl the centred bar reaches the right edge, so the legend stacks above
+            it whatever height the bar wraps to; from xl there is room side by
+            side, and the legend is lifted out to its own corner as before. */}
+        <div className="pointer-events-none absolute inset-x-3 bottom-4 z-[800] flex flex-col items-center gap-2">
+          {traffic && (
+            // Only while the layer is on — a legend for a hidden layer is noise, and
+            // the colours mean nothing without it. On phones the bar spans the
+            // whole map, so the legend steps aside while a selection is open.
+            <div
+              className={`pointer-events-none self-end rounded-xl border bg-card/95 px-3 py-2 shadow-lg backdrop-blur xl:absolute xl:right-0 xl:bottom-0 ${
+                selected.length > 0 ? 'max-sm:hidden' : ''
+              }`}
+            >
+              <p className="mb-1.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+                Live traffic
+              </p>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                {[
+                  ['#2ae57b', 'Free'],
+                  ['#ffc105', 'Slow'],
+                  ['#fb2d09', 'Heavy'],
+                  ['#ad0000', 'Stopped'],
+                ].map(([colour, label]) => (
+                  <span key={label} className="flex items-center gap-1">
+                    <span
+                      aria-hidden
+                      className="inline-block h-[3px] w-3.5 rounded-full"
+                      style={{ background: colour }}
+                    />
+                    <span className="text-[10px] text-muted-foreground">{label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <SelectionBar
             count={selected.length}
             routable={selected.filter((p) => p.receiverLat !== null && p.receiverLng !== null).length}
@@ -516,12 +557,16 @@ export function MapPage() {
                       : 'Plot every job at its drop-off address'
                   }
                   onClick={() => dispatch({ type: 'SET_PLOT_END', end })}
-                  className={`ix-reset-btn flex items-center gap-1.5 px-2 py-1.5 text-xs transition-colors ${
+                  // Phones: a square letter-only segment. The word stays for screen
+                  // readers; the letter is what the pins carry, so it still reads.
+                  className={`ix-reset-btn flex items-center gap-1.5 px-2 py-1.5 text-xs transition-colors max-sm:size-9 max-sm:justify-center max-sm:px-0 max-sm:py-0 ${
                     active ? 'bg-foreground text-white' : 'text-foreground hover:bg-muted'
                   }`}
                 >
-                  <span className="font-mono text-[10px] font-semibold">{endGlyph(end)}</span>
-                  {end === 'pickup' ? 'Pickup' : 'Drop-off'}
+                  <span className="font-mono text-[10px] font-semibold max-sm:text-xs">
+                    {endGlyph(end)}
+                  </span>
+                  <span className="max-sm:sr-only">{end === 'pickup' ? 'Pickup' : 'Drop-off'}</span>
                 </button>
               );
             })}
@@ -555,33 +600,6 @@ export function MapPage() {
             <Icon name="users" size={16} />
           </IconButton>
         </div>
-
-        {traffic && (
-          // Only while the layer is on — a legend for a hidden layer is noise, and
-          // the colours mean nothing without it.
-          <div className="pointer-events-none absolute right-3 bottom-4 z-[800] rounded-xl border bg-card/95 px-3 py-2 shadow-lg backdrop-blur">
-            <p className="mb-1.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-              Live traffic
-            </p>
-            <div className="flex items-center gap-2.5">
-              {[
-                ['#2ae57b', 'Free'],
-                ['#ffc105', 'Slow'],
-                ['#fb2d09', 'Heavy'],
-                ['#ad0000', 'Stopped'],
-              ].map(([colour, label]) => (
-                <span key={label} className="flex items-center gap-1">
-                  <span
-                    aria-hidden
-                    className="inline-block h-[3px] w-3.5 rounded-full"
-                    style={{ background: colour }}
-                  />
-                  <span className="text-[10px] text-muted-foreground">{label}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
       </section>
 
       <MapSidebar

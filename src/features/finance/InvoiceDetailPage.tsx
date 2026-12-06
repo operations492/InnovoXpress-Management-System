@@ -29,7 +29,7 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
 /** A moment (approvedAt, sentAt, deliveredAt): the business-zone day it fell on. */
 const momentDay = (iso: string | null) => (iso ? businessDate(iso) : '—');
 
-const GRID = 'grid grid-cols-[104px_84px_1fr_52px_84px_84px_84px_90px] gap-2 items-center';
+const GRID = 'grid min-w-[780px] grid-cols-[104px_84px_1fr_52px_84px_84px_84px_90px] gap-2 items-center';
 
 const STATUS_TONE: Record<InvoiceStatusDto, string> = {
   OPEN: 'bg-amber-100 text-amber-800',
@@ -189,23 +189,29 @@ export function InvoiceDetailPage() {
     waitBasis.isPending;
 
   if (invoice.isPending) {
-    return <p className="p-6 text-[12px] text-muted-foreground">Loading…</p>;
+    return <p className="p-4 text-[12px] text-muted-foreground sm:p-6">Loading…</p>;
   }
   if (!inv) {
-    return <p className="p-6 text-[12px] text-muted-foreground">Invoice not found.</p>;
+    return <p className="p-4 text-[12px] text-muted-foreground sm:p-6">Invoice not found.</p>;
   }
 
   const line = inv.lines.find((l) => l.id === selected) ?? null;
   const subTotal = inv.baseTotal + inv.serviceTotal + inv.levyTotal;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    /*
+     * Below xl the whole page scrolls: the stacked summary cards are taller than
+     * a phone or tablet screen, and an inner-scrolling lines pane under them
+     * would be squeezed to nothing. From xl up it is the fixed header + scrolling
+     * lines/price pane it always was.
+     */
+    <div className="flex h-full flex-col overflow-y-auto xl:overflow-visible">
       {/* ------------------------------------------------------- header */}
-      <div className="flex flex-wrap items-center gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-center gap-3 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <button
           type="button"
           onClick={() => navigate('/finance/invoices')}
-          className="text-muted-foreground hover:text-foreground"
+          className="-ml-2.5 flex size-9 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground sm:ml-0 sm:size-auto"
           aria-label="Back to invoices"
         >
           <Icon name="chevronLeft" size={16} />
@@ -217,9 +223,9 @@ export function InvoiceDetailPage() {
           {inv.status === 'APPROVED' ? 'Approved & Locked' : inv.status === 'OPEN' ? 'Open' : 'Closed'}
         </span>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           {!locked && (
-            <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <label className="flex min-h-9 items-center gap-2 text-[11px] text-muted-foreground sm:min-h-0">
               <Switch
                 checked={open}
                 disabled={setStatus.isPending}
@@ -285,7 +291,7 @@ export function InvoiceDetailPage() {
       </div>
 
       {/* ------------------------------------------------- summary cards */}
-      <div className="grid gap-3 px-4 pb-3 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 px-3 pb-3 sm:px-4 md:grid-cols-2 lg:grid-cols-3">
         <Panel title="Invoice info">
           <Fact label="Customer" value={`${inv.client.name} (${inv.client.code})`} />
           <div className="flex items-start justify-between gap-2 text-[11px]">
@@ -310,7 +316,7 @@ export function InvoiceDetailPage() {
                 <button
                   type="button"
                   onClick={() => setBillToOpen(true)}
-                  className="mt-0.5 text-[10px] text-primary underline-offset-2 hover:underline"
+                  className="mt-0.5 min-h-9 text-[10px] text-primary underline-offset-2 hover:underline sm:min-h-0"
                 >
                   {inv.billToOverride ? 'Edit override' : 'Override'}
                 </button>
@@ -389,9 +395,9 @@ export function InvoiceDetailPage() {
       </div>
 
       {/* ----------------------------------------- consignments + prices */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-4 pb-4 lg:flex-row">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center justify-between">
+      <div className="flex flex-1 flex-col gap-4 px-3 pb-3 sm:px-4 sm:pb-4 xl:min-h-0 xl:flex-row xl:overflow-auto">
+        <div className="min-w-0 xl:flex-1">
+          <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
               Consignment details ({inv.lines.length})
             </span>
@@ -407,7 +413,7 @@ export function InvoiceDetailPage() {
             )}
           </div>
 
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-x-auto rounded-xl border bg-card">
             <div
               className={cn(
                 GRID,
@@ -437,7 +443,7 @@ export function InvoiceDetailPage() {
                   onClick={() => setSelected(l.id)}
                   className={cn(
                     GRID,
-                    'w-full border-b border-l-2 px-3 py-2 text-left text-[11px] last:border-b-0 hover:bg-accent',
+                    'w-full border-b border-l-2 px-3 py-2.5 text-left text-[11px] last:border-b-0 hover:bg-accent sm:py-2',
                     l.id === selected ? 'border-l-primary bg-accent' : 'border-l-transparent',
                   )}
                 >
@@ -478,8 +484,8 @@ export function InvoiceDetailPage() {
           </div>
         </div>
 
-        <aside className="w-full shrink-0 lg:w-[384px]">
-          <div className="flex min-h-[440px] flex-col rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] lg:sticky lg:top-0">
+        <aside className="w-full shrink-0 xl:w-[384px]">
+          <div className="flex flex-col rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] xl:sticky xl:top-0 xl:min-h-[440px]">
             {line ? (
               <InvoicePricePanel
                 line={line}
@@ -883,7 +889,7 @@ function AddJobsModal({
       width={720}
       onClose={onClose}
       footer={
-        <div className="flex w-full items-center justify-between gap-3">
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-mono text-[11px] text-muted-foreground">
               {picked.size} selected · {money(pricing.total)}
@@ -898,7 +904,7 @@ function AddJobsModal({
               </span>
             )}
           </div>
-          <div className="flex shrink-0 gap-2">
+          <div className="ml-auto flex shrink-0 gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>
               Cancel
             </Button>
@@ -916,7 +922,7 @@ function AddJobsModal({
         </div>
       }
     >
-      <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-col gap-3 py-3 sm:p-4">
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
@@ -981,7 +987,7 @@ function AddJobsModal({
               </p>
             )}
             <div className="max-h-[360px] overflow-auto rounded-md border">
-              <label className="sticky top-0 z-10 flex items-center gap-2 border-b bg-muted px-3 py-2 text-[11px] text-muted-foreground">
+              <label className="sticky top-0 z-10 flex items-center gap-2 border-b bg-muted px-3 py-2.5 text-[11px] text-muted-foreground sm:py-2">
                 <Checkbox
                   checked={allTicked}
                   disabled={selectable.length === 0}
@@ -1001,7 +1007,7 @@ function AddJobsModal({
                 return (
                   <div
                     key={id}
-                    className="grid grid-cols-[28px_110px_90px_1fr_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0"
+                    className="grid min-w-[540px] grid-cols-[28px_110px_90px_1fr_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0"
                   >
                     <Checkbox
                       checked={ticked}

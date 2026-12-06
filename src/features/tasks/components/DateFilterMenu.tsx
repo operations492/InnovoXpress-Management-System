@@ -103,8 +103,8 @@ export function DateFilterMenu({
           </Button>
         }
       >
-        <div className="flex">
-          <div className="w-[132px] border-r py-1">
+        <div className="flex flex-col sm:flex-row">
+          <div className="w-full border-b py-1 sm:w-[132px] sm:border-r sm:border-b-0">
             {PRESETS.map((p) => (
               <button
                 key={p.key}

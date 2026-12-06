@@ -60,7 +60,7 @@ export function DriverDocumentsDialog({
 
   return (
     <Modal open={open} title={`${driver.name} — documents`} onClose={onClose} width={560}>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {SLOTS.map(({ kind, label, hint }) => {
           const url = urlFor(kind);
           return (

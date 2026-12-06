@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import { DataTable } from '@/ui';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
+import { TaskCardList } from './TaskCardList';
 import type { Task } from '@/domain/types';
 import { buildColumns } from './taskColumns';
 import type { ColumnHandlers } from './taskColumns';
@@ -22,6 +24,13 @@ export function TaskTable({
   handlers,
 }: TaskTableProps) {
   const columns = useMemo(() => buildColumns(visibleKeys, handlers), [visibleKeys, handlers]);
+  const phone = useMediaQuery(PHONE_QUERY);
+
+  if (phone) {
+    return (
+      <TaskCardList rows={rows} selected={selected} onToggleRow={onToggleRow} handlers={handlers} />
+    );
+  }
 
   return (
     <DataTable<Task>

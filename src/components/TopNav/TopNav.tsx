@@ -23,6 +23,18 @@ interface NavEntry {
   adminOnly?: boolean;
 }
 
+/** Finance destinations, shared by the desktop dropdown and the phone menu. */
+const FINANCE: { label: string; icon: IconName; path: string }[] = [
+  // First, because billing is the thing people come to Finance for; the
+  // catalogues below it are set up once and rarely revisited.
+  { label: 'Invoices', icon: 'receipt', path: '/finance/invoices' },
+  { label: 'Additional Services', icon: 'receipt', path: '/finance/additional-services' },
+  { label: 'Freight Items', icon: 'box', path: '/finance/freight-items' },
+  { label: 'Service Levels', icon: 'truck', path: '/finance/service-levels' },
+  { label: 'Service Zones', icon: 'map', path: '/finance/service-zones' },
+  { label: 'Rate Cards', icon: 'chart', path: '/finance/rate-cards' },
+];
+
 /** Top-level nav (Iris shell). Every entry is a real route; Finance is the dropdown after them. */
 const NAV: NavEntry[] = [
   { key: 'consignments', label: 'Consignments', icon: 'package', path: '/tasks' },
@@ -49,7 +61,47 @@ export function TopNav() {
   );
 
   return (
-    <header className="sticky top-0 z-20 flex h-[58px] flex-none items-center gap-1 border-b bg-card px-5">
+    <header className="sticky top-0 z-20 flex h-[58px] flex-none items-center gap-1 border-b bg-card px-3 sm:px-5">
+      {/* Phones and portrait tablets: every destination behind one button.
+          The full row below needs about 900px, so it only shows from `lg`. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="Menu"
+            className="mr-1 rounded-md p-2 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 lg:hidden"
+          >
+            <Icon name="menu" size={20} />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-60">
+          {nav.map((n) => (
+            <DropdownMenuItem
+              key={n.key}
+              onSelect={() => navigate(n.path)}
+              className={cn(pathname.startsWith(n.path) && 'font-semibold text-primary')}
+            >
+              <Icon name={n.icon} size={15} />
+              {n.label}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+            Finance
+          </DropdownMenuLabel>
+          {FINANCE.map((f) => (
+            <DropdownMenuItem
+              key={f.path}
+              onSelect={() => navigate(f.path)}
+              className={cn(pathname.startsWith(f.path) && 'font-semibold text-primary')}
+            >
+              <Icon name={f.icon} size={15} />
+              {f.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       {/* Brand */}
       <div className="flex items-center pr-4">
         {/* The wordmark is 385x72; 28px tall keeps it crisp inside the 58px bar. */}
@@ -57,7 +109,7 @@ export function TopNav() {
       </div>
 
       {/* Primary nav */}
-      <nav className="hidden items-center gap-0.5 md:flex">
+      <nav className="hidden items-center gap-0.5 lg:flex">
         {nav.map((n) => {
           const active = pathname.startsWith(n.path);
           return (
@@ -95,32 +147,12 @@ export function TopNav() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">
-            {/* First, because billing is the thing people come to Finance for;
-                the catalogues below it are set up once and rarely revisited. */}
-            <DropdownMenuItem onSelect={() => navigate('/finance/invoices')}>
-              <Icon name="receipt" size={15} />
-              Invoices
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate('/finance/additional-services')}>
-              <Icon name="receipt" size={15} />
-              Additional Services
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate('/finance/freight-items')}>
-              <Icon name="box" size={15} />
-              Freight Items
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate('/finance/service-levels')}>
-              <Icon name="truck" size={15} />
-              Service Levels
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate('/finance/service-zones')}>
-              <Icon name="map" size={15} />
-              Service Zones
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate('/finance/rate-cards')}>
-              <Icon name="chart" size={15} />
-              Rate Cards
-            </DropdownMenuItem>
+            {FINANCE.map((f) => (
+              <DropdownMenuItem key={f.path} onSelect={() => navigate(f.path)}>
+                <Icon name={f.icon} size={15} />
+                {f.label}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </nav>

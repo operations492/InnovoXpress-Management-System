@@ -31,7 +31,7 @@ export function FreightItemDetailPanel({
 
   if (mode === 'empty' || !item) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center sm:p-8">
         <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground">
           <Icon name="box" size={20} />
         </span>
@@ -51,7 +51,7 @@ export function FreightItemDetailPanel({
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2.5 border-b bg-accent px-4 py-3">
-        <span className="rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+        <span className="shrink-0 rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
           Item
         </span>
         <h2 className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight text-foreground">
@@ -59,7 +59,7 @@ export function FreightItemDetailPanel({
         </h2>
         <span
           className={cn(
-            'font-mono text-[10px] uppercase tracking-wide',
+            'shrink-0 font-mono text-[10px] uppercase tracking-wide',
             active ? 'text-primary' : 'text-muted-foreground',
           )}
         >
@@ -81,7 +81,7 @@ export function FreightItemDetailPanel({
           </label>
 
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
-            <span className="flex flex-col">
+            <span className="flex min-w-0 flex-col">
               <span className="text-sm font-medium text-foreground">Enabled</span>
               <span className="text-xs text-muted-foreground">
                 Disabled items are not offered on rate plans or quotes.
@@ -92,7 +92,7 @@ export function FreightItemDetailPanel({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-4 py-3">
         {confirmingDelete ? (
           <>
             <span className="text-xs text-muted-foreground">Delete this item?</span>
@@ -113,10 +113,13 @@ export function FreightItemDetailPanel({
             Delete
           </Button>
         )}
-        <div className="flex-1" />
-        <Button variant="primary" size="sm" onClick={save} disabled={!valid}>
-          Save changes
-        </Button>
+        {/* ml-auto rather than a spacer, so Save stays right-aligned if the
+            delete confirmation pushes it onto its own line on a phone. */}
+        <div className="ml-auto">
+          <Button variant="primary" size="sm" onClick={save} disabled={!valid}>
+            Save changes
+          </Button>
+        </div>
       </div>
     </div>
   );

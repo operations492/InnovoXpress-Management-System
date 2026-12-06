@@ -131,7 +131,7 @@ export function ClientFormDialog({
       width={620}
       title={mode === 'create' ? 'New client' : `Edit ${client?.name ?? 'client'}`}
       footer={
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="utility" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </Button>
@@ -143,7 +143,7 @@ export function ClientFormDialog({
     >
       <div className="flex flex-col gap-5">
         <Section title="Identity">
-          <div className="grid grid-cols-[1fr_160px] gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_160px]">
             <Field label="Name" required error={errors.name?.message}>
               <Input placeholder="Client name" {...text('name')} />
             </Field>
@@ -196,7 +196,7 @@ export function ClientFormDialog({
               <button
                 type="button"
                 onClick={clearAddress}
-                className="text-[11px] text-muted-foreground underline-offset-2 hover:text-danger hover:underline"
+                className="-my-2.5 py-2.5 text-[11px] text-muted-foreground underline-offset-2 hover:text-danger hover:underline sm:my-0 sm:py-0"
               >
                 Remove address
               </button>
@@ -233,7 +233,7 @@ export function ClientFormDialog({
             </span>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <Field label="Contact name" error={errors.contactName?.message}>
               <Input placeholder="Who to ask for" {...text('contactName')} />
             </Field>
@@ -266,8 +266,8 @@ function Section({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <h3 className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="min-w-0 truncate font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
           {title}
         </h3>
         {action}

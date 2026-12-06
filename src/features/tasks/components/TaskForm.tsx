@@ -8,7 +8,10 @@
  *  - in the wide New consignment popup: Shipment across the top with its fields
  *    in one row, Sender and Receiver side by side, the four schedule windows in
  *    one row, then Items;
- *  - in a narrower popup (the 700px Edit window): one column, exactly as before.
+ *  - in a narrower popup (the 700px Edit window): one column, exactly as before;
+ *  - on a phone (the form under `@md`, 28rem): names, the longer Shipment
+ *    fields and the schedule windows take a row each, so nothing is cramped
+ *    into half of a 360px screen. Type and Priority stay paired.
  *
  * Viewport breakpoints (`md:`) are deliberately NOT used: they track the
  * screen, so a `md:grid-cols-4` row would still fire inside a 700px dialog on a
@@ -41,6 +44,7 @@
 import type { ChangeEvent, ReactNode } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Card, Input, Select, Textarea } from '@/ui';
+import { cn } from '@/lib/utils';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { ClientRefDto } from '@/lib/api';
 import { AddressField } from './AddressAutocomplete';
@@ -64,18 +68,26 @@ const TYPE_OPTIONS = [{ value: 'Pickup & Delivery', label: 'Pickup & Delivery' }
 const PRIORITY_OPTIONS = ['Normal', 'High', 'Low'];
 
 
+/**
+ * A Shipment field that needs the whole row on a phone-width form and goes back
+ * to one grid cell from `@md` up (the 2- and 5-column layouts are unchanged).
+ */
+const WIDE_ON_PHONE = 'col-span-2 @md:col-span-1';
+
 function Field({
   label,
   required,
+  className,
   children,
 }: {
   label?: string;
   /** Marks the field the backend will reject if left empty. */
   required?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1.5">
+    <label className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       {label && (
         <span className="text-xs font-medium text-muted-foreground">
           {label}
@@ -125,7 +137,10 @@ function laterOf(a: string, b: string): string {
   return da >= db ? a : b;
 }
 
-const Two = ({ children }: { children: ReactNode }) => <div className="grid grid-cols-2 gap-2.5">{children}</div>;
+/** A pair side by side — stacked on a phone-width form, where a name needs the whole row. */
+const Two = ({ children }: { children: ReactNode }) => (
+  <div className="grid grid-cols-1 gap-2.5 @md:grid-cols-2">{children}</div>
+);
 
 /** Vertical rhythm inside a Card — one place to change the density. */
 const Stack = ({ children }: { children: ReactNode }) => <div className="flex flex-col gap-2.5">{children}</div>;
@@ -196,7 +211,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               filed under the built-in Walk-in account so it still gets an order
               number. A Walk-in order reopened here shows "Walk-in".
             */}
-            <Field label="Client">
+            <Field label="Client" className={WIDE_ON_PHONE}>
               <Select
                 placeholder="Walk-in"
                 options={clientNames}
@@ -205,7 +220,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               />
             </Field>
             {serviceLevelOptions && (
-              <Field label="Service level" required>
+              <Field label="Service level" required className={WIDE_ON_PHONE}>
                 <ServiceLevelField
                   clientId={pickedClientId}
                   options={serviceLevelOptions}
@@ -220,7 +235,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
               fills it with the order number it just allocated, so every order has
               one and nobody has to invent a format by hand.
             */}
-            <Field label="External ID">
+            <Field label="External ID" className={WIDE_ON_PHONE}>
               <Input placeholder="Leave blank to use the order number" {...text('externalId')} />
             </Field>
           </div>
@@ -230,7 +245,9 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
             the service rows carry a name, a price and a badge, and half of a
             700px dialog is not enough for all three, but half of the wide one is.
           */}
-          <div className="grid gap-2.5 @4xl:grid-cols-2 @4xl:items-start">
+          {/* `grid-cols-1` (a 0-min track) rather than the implicit `auto` column,
+              so a wide service row cannot push the form past a phone's edge. */}
+          <div className="grid grid-cols-1 gap-2.5 @4xl:grid-cols-2 @4xl:items-start">
           <ClientServicesField
             clientId={pickedClientId}
             value={v.additionalServices}
@@ -257,7 +274,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
       </Card>
 
       {/* Sender and Receiver side by side when the form is wide. */}
-      <div className="grid gap-4 @4xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
       {/* -------- Sender / pickup -------- */}
       <Card title={<LegTitle label="Sender · pickup" />}>
         <Stack>
@@ -374,8 +391,9 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
             constraints, and an operator reads them as one block — pickup opens,
             pickup closes, delivery opens, delivery closes.
           */}
-          {/* Two by two in a narrow form; all four in one row when wide. */}
-          <div className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-4">
+          {/* Two by two in a narrow form; all four in one row when wide. One per
+              row on a phone, where half the width cannot show a date and a time. */}
+          <div className="grid grid-cols-1 gap-2.5 @md:grid-cols-2 @4xl:grid-cols-4">
             <DateTimeField
               label="Pickup after"
               value={String(v.pickupAfter ?? '')}

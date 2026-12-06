@@ -41,7 +41,8 @@ export function WaitBasisSwitch({
           if (!on) onChange(basis);
         }}
         className={cn(
-          'rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors',
+          // Taller below md only, so a thumb can hit it; desktop is unchanged.
+          'whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors max-md:min-h-9',
           on
             ? 'bg-primary/10 font-semibold text-primary ring-1 ring-primary/40'
             : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -58,9 +59,11 @@ export function WaitBasisSwitch({
       role="radiogroup"
       aria-label="Bill waiting at"
       title={disabled && disabledReason ? disabledReason : 'Which stop’s waiting time is billed'}
-      className={cn('inline-flex items-center gap-1', className)}
+      // Wraps rather than overflows when its row is narrow (a phone, or the
+      // description column of the job picker).
+      className={cn('inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5', className)}
     >
-      <span className="text-[10px] text-muted-foreground">Wait billed at</span>
+      <span className="whitespace-nowrap text-[10px] text-muted-foreground">Wait billed at</span>
       {option('PICKUP', 'Pickup', pickupMinutes)}
       {option('DELIVERY', 'Drop-off', deliveryMinutes)}
     </span>

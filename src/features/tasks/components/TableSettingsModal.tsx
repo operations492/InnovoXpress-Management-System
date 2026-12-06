@@ -44,18 +44,23 @@ export function TableSettingsModal({
           {order.map((key, i) => (
             <div key={key} className="flex items-center gap-2.5 border-b px-2.5 py-1.5">
               <Checkbox checked={!!visible[key]} onChange={() => toggle(key)} />
-              <span className="flex-1 text-sm text-body">{COLUMN_LABEL[key] ?? key}</span>
-              <IconButton size="sm" title="Move up" disabled={i === 0} onClick={() => move(key, -1)}>
-                <Icon name="chevronLeft" size={14} className="rotate-90" />
-              </IconButton>
-              <IconButton
-                size="sm"
-                title="Move down"
-                disabled={i === order.length - 1}
-                onClick={() => move(key, 1)}
-              >
-                <Icon name="chevronRight" size={14} className="rotate-90" />
-              </IconButton>
+              <span className="min-w-0 flex-1 truncate text-sm text-body">
+                {COLUMN_LABEL[key] ?? key}
+              </span>
+              {/* Phones get 36px reorder buttons — a fingertip, not a cursor. */}
+              <div className="flex shrink-0 items-center gap-1 max-sm:[&_button]:size-9 sm:gap-2.5">
+                <IconButton size="sm" title="Move up" disabled={i === 0} onClick={() => move(key, -1)}>
+                  <Icon name="chevronLeft" size={14} className="rotate-90" />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  title="Move down"
+                  disabled={i === order.length - 1}
+                  onClick={() => move(key, 1)}
+                >
+                  <Icon name="chevronRight" size={14} className="rotate-90" />
+                </IconButton>
+              </div>
             </div>
           ))}
         </div>

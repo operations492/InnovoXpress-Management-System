@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Checkbox, Icon, Input, Modal, Select } from '@/ui';
 import { cn } from '@/lib/utils';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useToast } from '@/components/Toast';
 import { api, type InvoiceCandidateDto, type InvoiceStatusDto } from '@/lib/api';
 import { businessDate } from '@/domain/businessTime';
@@ -23,7 +24,7 @@ import { WaitBasisSwitch } from './components/WaitBasisSwitch';
  */
 
 const GRID =
-  'grid grid-cols-[96px_96px_1fr_92px_92px_92px_92px_104px_110px] gap-2 items-center';
+  'grid min-w-[960px] grid-cols-[96px_96px_1fr_92px_92px_92px_92px_104px_110px] gap-2 items-center';
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (iso: string) => iso.slice(0, 10);
@@ -40,10 +41,15 @@ const STATUS_LABEL: Record<InvoiceStatusDto, string> = {
   APPROVED: 'Approved & Locked',
 };
 
+type InvoiceRow = Awaited<ReturnType<typeof api.listInvoices>>[number];
+
 export function InvoicesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { flash } = useToast();
+  // Below 768px the nine-column grid only works sideways, so each invoice
+  // becomes a card instead. Same rows, same click, same destination.
+  const phone = useMediaQuery(PHONE_QUERY);
 
   const [status, setStatus] = useState<'' | InvoiceStatusDto>('');
   const [clientId, setClientId] = useState('');
@@ -66,7 +72,7 @@ export function InvoicesPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Invoices
         </h1>
@@ -75,8 +81,8 @@ export function InvoicesPage() {
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 pt-1">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 sm:px-4">
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto max-md:[&>*]:w-full">
           <Select
             value={clientId}
             onChange={(e) => setClientId(e.target.value)}
@@ -84,7 +90,7 @@ export function InvoicesPage() {
               { value: '', label: 'All customers' },
               ...(clients.data ?? []).map((c) => ({ value: c.id, label: c.name })),
             ]}
-            style={{ width: 200 }}
+            style={{ width: phone ? '100%' : 200 }}
           />
           <Select
             value={status}
@@ -95,14 +101,14 @@ export function InvoicesPage() {
               { value: 'CLOSED', label: 'Closed' },
               { value: 'APPROVED', label: 'Approved & Locked' },
             ]}
-            style={{ width: 170 }}
+            style={{ width: phone ? '100%' : 170 }}
           />
           <Input
             icon={<Icon name="search" size={14} />}
             placeholder="Invoice number, customer or bill-to"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 240 }}
+            style={{ width: phone ? '100%' : 240 }}
           />
         </div>
 
@@ -116,32 +122,56 @@ export function InvoicesPage() {
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-4 pt-0">
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <div
-            className={cn(
-              GRID,
-              'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
-            )}
-          >
-            <span>Number</span>
-            <span>Date</span>
-            <span>Customer</span>
-            <span className="text-right">Base</span>
-            <span className="text-right">Services</span>
-            <span className="text-right">Levy</span>
-            <span className="text-right">Tax</span>
-            <span className="text-right">Grand total</span>
-            <span>Status</span>
-          </div>
+      <div className="min-h-0 flex-1 overflow-auto p-3 pt-0 sm:p-4 sm:pt-0">
+        <div
+          className={phone ? 'flex flex-col gap-2' : 'overflow-x-auto rounded-xl border bg-card'}
+        >
+          {!phone && (
+            <div
+              className={cn(
+                GRID,
+                'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+              )}
+            >
+              <span>Number</span>
+              <span>Date</span>
+              <span>Customer</span>
+              <span className="text-right">Base</span>
+              <span className="text-right">Services</span>
+              <span className="text-right">Levy</span>
+              <span className="text-right">Tax</span>
+              <span className="text-right">Grand total</span>
+              <span>Status</span>
+            </div>
+          )}
 
           {invoices.isPending ? (
-            <p className="px-4 py-6 text-[12px] text-muted-foreground">Loading…</p>
+            <p
+              className={cn(
+                'px-4 py-6 text-[12px] text-muted-foreground',
+                phone && 'rounded-xl border bg-card',
+              )}
+            >
+              Loading…
+            </p>
           ) : rows.length === 0 ? (
-            <p className="px-4 py-6 text-[12px] text-muted-foreground">
+            <p
+              className={cn(
+                'px-4 py-6 text-[12px] text-muted-foreground',
+                phone && 'rounded-xl border bg-card',
+              )}
+            >
               No invoices yet. Press <strong>New invoice</strong> to bill a customer's delivered
               jobs.
             </p>
+          ) : phone ? (
+            rows.map((inv) => (
+              <InvoiceCard
+                key={inv.id}
+                inv={inv}
+                onOpen={() => navigate(`/finance/invoices/${inv.id}`)}
+              />
+            ))
           ) : (
             rows.map((inv) => (
               <button
@@ -208,6 +238,74 @@ export function InvoicesPage() {
   );
 }
 
+/* ------------------------------------------------------------ phone card */
+
+/** One invoice on a phone: who, when, where it stands and what it comes to. */
+function InvoiceCard({ inv, onOpen }: { inv: InvoiceRow; onOpen: () => void }) {
+  const parts = [
+    ['Base', inv.baseTotal],
+    ['Services', inv.serviceTotal],
+    ['Levy', inv.levyTotal],
+    ['Tax', inv.taxTotal],
+  ] as const;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full flex-col gap-1.5 rounded-xl border bg-card px-3 py-2.5 text-left text-[12px] hover:bg-accent"
+    >
+      <span className="flex w-full items-center justify-between gap-2">
+        <span className="min-w-0 truncate font-mono text-[13px] font-semibold text-foreground">
+          {inv.number}
+        </span>
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
+            STATUS_TONE[inv.status],
+          )}
+        >
+          {STATUS_LABEL[inv.status]}
+        </span>
+      </span>
+
+      <span className="block w-full min-w-0">
+        <span className="block truncate">
+          <span className="font-medium text-foreground">{inv.client.name}</span>{' '}
+          <span className="font-mono text-[10px] text-muted-foreground">{inv.client.code}</span>
+        </span>
+        {inv.billToOverride && (
+          <span
+            className="block truncate text-[11px] text-amber-700"
+            title="Billed to this name on this invoice only"
+          >
+            → {inv.billToOverride.name}
+          </span>
+        )}
+      </span>
+
+      <span className="flex w-full items-end justify-between gap-2">
+        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+          {day(inv.invoiceDate)} · {inv.consignmentCount} job
+          {inv.consignmentCount === 1 ? '' : 's'}
+        </span>
+        <span className="shrink-0 font-mono text-[16px] font-semibold text-foreground">
+          {money(inv.grandTotal)}
+        </span>
+      </span>
+
+      <span className="grid w-full grid-cols-4 gap-2 border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
+        {parts.map(([label, n]) => (
+          <span key={label} className="flex min-w-0 flex-col">
+            <span className="uppercase tracking-[0.08em]">{label}</span>
+            <span className="truncate text-foreground">{money(n)}</span>
+          </span>
+        ))}
+      </span>
+    </button>
+  );
+}
+
 /* ------------------------------------------------------------- creation */
 
 function NewInvoiceModal({
@@ -221,6 +319,8 @@ function NewInvoiceModal({
 }) {
   const { flash } = useToast();
   const qc = useQueryClient();
+  // On phones the pickers stack and take the full width of the sheet.
+  const phone = useMediaQuery(PHONE_QUERY);
   const [clientId, setClientId] = useState('');
   const [range, setRange] = useState<RangeKey>('last24');
   // Seeded from whole days, not from the 24-hour preset: these two feed
@@ -339,8 +439,8 @@ function NewInvoiceModal({
       width={900}
       onClose={dismiss}
       footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
             <span className="font-mono text-[11px] text-muted-foreground">
               {ticked.length === 0
                 ? 'No jobs selected — the invoice opens empty'
@@ -359,7 +459,7 @@ function NewInvoiceModal({
               </>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="ml-auto flex shrink-0 gap-2">
             <Button variant="ghost" size="sm" onClick={dismiss}>
               Cancel
             </Button>
@@ -378,9 +478,9 @@ function NewInvoiceModal({
         </div>
       }
     >
-      <div className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1">
+      <div className="flex flex-col gap-3 py-3 sm:p-4">
+        <div className="flex flex-col items-stretch gap-2 md:flex-row md:flex-wrap md:items-end">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
               Customer
             </span>
@@ -392,11 +492,11 @@ function NewInvoiceModal({
               }}
               placeholder="Pick a customer"
               options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
-              style={{ width: 220 }}
+              style={{ width: phone ? '100%' : 220 }}
             />
             {pickedClient && (
               <span
-                className={`max-w-[220px] truncate text-[11px] ${pickedClient.email ? 'text-muted-foreground' : 'text-warning'}`}
+                className={`max-w-full truncate text-[11px] md:max-w-[220px] ${pickedClient.email ? 'text-muted-foreground' : 'text-warning'}`}
                 title={[pickedClient.email, ...pickedClient.ccEmails].filter(Boolean).join(', ')}
               >
                 {pickedClient.email
@@ -417,12 +517,14 @@ function NewInvoiceModal({
                 clearPicks();
               }}
               options={RANGES.map((r) => ({ value: r.value, label: r.label }))}
-              style={{ width: 160 }}
+              style={{ width: phone ? '100%' : 160 }}
             />
           </label>
 
           {range === 'custom' && (
-            <>
+            // Side by side on phones; from md up the wrapper dissolves and the
+            // two inputs sit in the row exactly as before.
+            <div className="grid grid-cols-2 gap-2 md:contents max-md:[&>*]:min-w-0">
               <Input
                 type="date"
                 value={custom.from}
@@ -430,7 +532,7 @@ function NewInvoiceModal({
                   setCustom((c) => ({ ...c, from: e.target.value }));
                   clearPicks();
                 }}
-                style={{ width: 150 }}
+                style={{ width: phone ? '100%' : 150 }}
               />
               <Input
                 type="date"
@@ -439,14 +541,15 @@ function NewInvoiceModal({
                   setCustom((c) => ({ ...c, to: e.target.value }));
                   clearPicks();
                 }}
-                style={{ width: 150 }}
+                style={{ width: phone ? '100%' : 150 }}
               />
-            </>
+            </div>
           )}
 
           <Button
             variant="utility"
             size="sm"
+            className="self-start md:self-auto"
             disabled={!clientId || !!rangeError || candidates.isFetching}
             onClick={() => void candidates.refetch()}
           >
@@ -462,7 +565,7 @@ function NewInvoiceModal({
             invoice empty and add jobs to it later.
           </p>
         ) : candidates.isError ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-[12px]">
+          <div className="flex flex-wrap items-center justify-center gap-2 py-6 text-center text-[12px]">
             <span className="text-destructive">
               {candidates.error?.message ?? 'Could not load the jobs.'}
             </span>
@@ -529,7 +632,7 @@ function JobPicker({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <Checkbox
           checked={allOn}
           disabled={selectable.length === 0}
@@ -561,7 +664,7 @@ function JobPicker({
             <div
               key={id}
               className={cn(
-                'grid grid-cols-[28px_110px_90px_1fr_70px_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0',
+                'grid min-w-[560px] grid-cols-[28px_110px_90px_1fr_70px_90px] items-center gap-2 border-b px-3 py-2 text-[11px] last:border-b-0',
                 (priced?.ok === false || gone) && 'bg-muted/40',
               )}
             >

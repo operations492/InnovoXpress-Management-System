@@ -16,7 +16,9 @@ import { useToast } from '@/components/Toast';
 import { api, type RateCardDto } from '@/lib/api';
 import { businessTodayISO, zonedParts } from '@/domain/businessTime';
 
-const GRID = 'grid grid-cols-[1fr_1fr_170px] gap-2';
+// On phones the date column narrows and its two dates stack, so the name and
+// customer keep enough room to be read at 360px.
+const GRID = 'grid grid-cols-[1fr_1fr_96px] gap-2 sm:grid-cols-[1fr_1fr_170px]';
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Unknown error';
@@ -85,16 +87,16 @@ export function RateCardsPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Rate Cards
         </h1>
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="min-w-0 font-mono text-[11px] text-muted-foreground">
           customer rates used against your consignments
         </span>
       </div>
 
-      <div className="flex items-center justify-between px-4 pb-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 sm:px-4">
         <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
           {rows.length} rate cards
         </span>
@@ -108,13 +110,13 @@ export function RateCardsPage() {
         </Button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3 sm:p-4 lg:flex-row">
         <div className="min-w-0 flex-1">
           <div className="overflow-hidden rounded-xl border bg-card">
             <div
               className={cn(
                 GRID,
-                'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+                'border-b bg-muted px-3 py-2.5 sm:px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
               )}
             >
               <span>Rate name</span>
@@ -136,7 +138,7 @@ export function RateCardsPage() {
                     key={c.id}
                     className={cn(
                       GRID,
-                      'relative items-center border-b border-l-2 border-border/60 px-4 py-2.5 transition-colors last:border-b-0',
+                      'relative items-center border-b border-l-2 border-border/60 px-3 py-2.5 transition-colors last:border-b-0 sm:px-4',
                       isSel ? 'border-l-primary bg-accent' : 'border-l-transparent hover:bg-muted',
                     )}
                   >
@@ -172,7 +174,7 @@ export function RateCardsPage() {
         </div>
 
         <aside className="w-full shrink-0 lg:w-[384px]">
-          <div className="flex min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100vh-180px)]">
+          <div className="flex min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)]">
             <RateCardPanel
               key={selected?.id ?? 'empty'}
               card={selected}
@@ -247,7 +249,7 @@ export function RateCardsPage() {
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">Effective</span>
               <Input
@@ -359,7 +361,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">Title</span>
@@ -389,7 +391,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
             </span>
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">Effective</span>
               <Input
@@ -457,7 +459,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-3 py-3 sm:px-4">
         {confirmingDelete ? (
           <>
             <span className="text-xs text-muted-foreground">Delete this card?</span>

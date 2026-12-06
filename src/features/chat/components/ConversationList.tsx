@@ -21,7 +21,7 @@ function timeLabel(iso: string | null): string {
 
 export function ConversationList({ conversations, activeId, loading, onSelect, onNew }: Props) {
   return (
-    <aside className="flex w-72 flex-none flex-col border-r bg-card">
+    <aside className="flex min-h-0 w-full flex-1 flex-col bg-card md:w-72 md:flex-none md:border-r">
       <div className="flex h-12 flex-none items-center justify-between border-b px-4">
         <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
           Conversations

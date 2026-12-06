@@ -312,21 +312,21 @@ export function RateCardEditorPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="px-4 pt-4">
+      <div className="px-3 pt-3 sm:px-4 sm:pt-4">
         <button
           type="button"
           onClick={() => navigate('/finance/rate-cards')}
-          className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center font-mono text-[11px] text-muted-foreground hover:text-foreground max-sm:min-h-9"
         >
           ← Rate cards
         </button>
       </div>
 
-      <div className="flex items-baseline gap-3 px-4 pt-2 pb-3">
-        <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-2 pb-3 sm:px-4">
+        <h1 className="min-w-0 break-words font-display text-[22px] font-bold tracking-tight text-foreground">
           {card.data?.name ?? 'Loading…'}
         </h1>
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="min-w-0 font-mono text-[11px] text-muted-foreground">
           {card.data
             ? `${card.data.client.name} · ${card.data.zoneList.name} · ${card.data.validFrom.slice(0, 10)} → ${card.data.validTo.slice(0, 10)}`
             : ''}
@@ -336,7 +336,11 @@ export function RateCardEditorPage() {
         </Button>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-4 overflow-auto p-4 xl:grid-cols-4">
+      {/* auto-rows-max below xl: stacked steps take their full content height and
+          this box scrolls. Plain auto rows in a fixed-height grid squeezed each step
+          to its 160px minimum and its overflow-hidden card cut the fields off. From
+          xl the four columns share one full-height row as before. */}
+      <div className="grid min-h-0 flex-1 auto-rows-max gap-4 overflow-auto p-3 sm:p-4 md:grid-cols-2 xl:auto-rows-auto xl:grid-cols-4">
         {/* Step 1 */}
         <Step
           n={1}
@@ -344,7 +348,7 @@ export function RateCardEditorPage() {
           action={
             <button
               type="button"
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground max-sm:-my-2 max-sm:grid max-sm:size-9 max-sm:place-items-center"
               aria-label="Add service level"
               onClick={() => setAdding('service')}
             >
@@ -378,7 +382,7 @@ export function RateCardEditorPage() {
           action={
             <button
               type="button"
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground max-sm:-my-2 max-sm:grid max-sm:size-9 max-sm:place-items-center"
               aria-label="Add freight item"
               onClick={() => setAdding('freight')}
             >
@@ -499,7 +503,7 @@ export function RateCardEditorPage() {
         </Step>
       </div>
 
-      <div className="flex justify-end px-4 pb-4">
+      <div className="flex justify-end px-3 pb-3 sm:px-4 sm:pb-4">
         <Button
           variant="utility"
           size="sm"
@@ -797,105 +801,112 @@ function ServicesDialog({
         </>
       }
     >
-      <div className="grid grid-cols-[1fr_140px_28px] gap-2 border-b pb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-        <span>Title</span>
-        <span>Rate ($)</span>
-        <span />
-      </div>
+      {/* Narrower rate column on phones; the scroller catches anything (the
+          hours editor) that still cannot fit the sheet. Below 640px the sheet
+          itself scrolls, so the list does not get a second vertical scroller. */}
+      <div className="overflow-x-auto">
+        <div className="min-w-[300px]">
+          <div className="grid grid-cols-[1fr_100px_28px] gap-2 border-b pb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground sm:grid-cols-[1fr_140px_28px]">
+            <span>Title</span>
+            <span>Rate ($)</span>
+            <span />
+          </div>
 
-      <div className="max-h-[420px] overflow-auto">
-        {services.isPending ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
-        ) : rows.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">
-            {all.length === 0
-              ? 'No additional services in the catalogue yet.'
-              : 'This card charges none yet — add one below.'}
-          </p>
-        ) : (
-          rows.map((s) => (
-            <Fragment key={s.id}>
-              <div className="grid grid-cols-[1fr_140px_28px] items-center gap-2 border-b py-1.5 last:border-b-0">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm text-foreground">{s.name}</span>
-                      {s.trigger !== 'MANUAL' && (
-                        /* Priced here like any other, but nobody ticks it on an order:
-                           the system applies it from the job's own time. */
-                        <span
-                          title="Applied automatically — operators never tick this one"
-                          className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-primary"
-                        >
-                          Auto
+          <div className="sm:max-h-[420px] sm:overflow-auto">
+            {services.isPending ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
+            ) : rows.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                {all.length === 0
+                  ? 'No additional services in the catalogue yet.'
+                  : 'This card charges none yet — add one below.'}
+              </p>
+            ) : (
+              rows.map((s) => (
+                <Fragment key={s.id}>
+                  <div className="grid grid-cols-[1fr_100px_28px] items-center gap-2 border-b py-1.5 last:border-b-0 sm:grid-cols-[1fr_140px_28px]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm text-foreground">{s.name}</span>
+                          {s.trigger !== 'MANUAL' && (
+                            /* Priced here like any other, but nobody ticks it on an order:
+                               the system applies it from the job's own time. */
+                            <span
+                              title="Applied automatically — operators never tick this one"
+                              className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-primary"
+                            >
+                              Auto
+                            </span>
+                          )}
                         </span>
+                        {s.trigger === 'AFTER_HOURS' && (
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {hoursSummary(s)}
+                          </span>
+                        )}
+                      </div>
+                      {s.trigger === 'AFTER_HOURS' && (
+                        <Button variant="ghost" size="sm" onClick={() => setEditingHours((v) => !v)}>
+                          Hours
+                        </Button>
                       )}
-                    </span>
-                    {s.trigger === 'AFTER_HOURS' && (
-                      <span className="truncate text-[11px] text-muted-foreground">
-                        {hoursSummary(s)}
-                      </span>
-                    )}
-                  </div>
-                  {s.trigger === 'AFTER_HOURS' && (
-                    <Button variant="ghost" size="sm" onClick={() => setEditingHours((v) => !v)}>
-                      Hours
-                    </Button>
-                  )}
-                </div>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder={s.defaultRate === null ? 'Not priced' : String(s.defaultRate)}
-                  value={shown(s)}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, [s.id]: e.target.value }))}
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove ${s.name}`}
-                  disabled={remove.isPending}
-                  onClick={() => (s.override ? remove.mutate(s.id) : forget(s.id))}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  <Icon name="x" size={13} />
-                </button>
-              </div>
-              {s.trigger === 'AFTER_HOURS' && (editingHours || hoursError !== null) && (
-                /* This customer's working hours; the charge applies outside them. */
-                <div className="my-1.5 flex flex-col gap-3 rounded-md border bg-muted/40 p-3">
-                  <Window
-                    label="Monday to Friday"
-                    from={shownHours.weekdayFrom}
-                    to={shownHours.weekdayTo}
-                    onChange={(weekdayFrom, weekdayTo) =>
-                      setHoursDraft({ ...shownHours, weekdayFrom, weekdayTo })
-                    }
-                  />
-                  <Window
-                    label="Saturday and Sunday"
-                    from={shownHours.weekendFrom}
-                    to={shownHours.weekendTo}
-                    onChange={(weekendFrom, weekendTo) =>
-                      setHoursDraft({ ...shownHours, weekendFrom, weekendTo })
-                    }
-                  />
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!hasHours(shownHours)}
-                      onClick={() => setHoursDraft(NO_HOURS)}
+                    </div>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder={s.defaultRate === null ? 'Not priced' : String(s.defaultRate)}
+                      value={shown(s)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${s.name}`}
+                      disabled={remove.isPending}
+                      onClick={() => (s.override ? remove.mutate(s.id) : forget(s.id))}
+                      className="text-muted-foreground hover:text-destructive max-sm:grid max-sm:h-9 max-sm:place-items-center"
                     >
-                      Use standard hours
-                    </Button>
+                      <Icon name="x" size={13} />
+                    </button>
                   </div>
-                  {hoursError && <span className="text-xs text-destructive">{hoursError}</span>}
-                </div>
-              )}
-            </Fragment>
-          ))
-        )}
+                  {s.trigger === 'AFTER_HOURS' && (editingHours || hoursError !== null) && (
+                    /* This customer's working hours; the charge applies outside them. */
+                    <div className="my-1.5 flex flex-col gap-3 rounded-md border bg-muted/40 p-3">
+                      <Window
+                        label="Monday to Friday"
+                        from={shownHours.weekdayFrom}
+                        to={shownHours.weekdayTo}
+                        onChange={(weekdayFrom, weekdayTo) =>
+                          setHoursDraft({ ...shownHours, weekdayFrom, weekdayTo })
+                        }
+                      />
+                      <Window
+                        label="Saturday and Sunday"
+                        from={shownHours.weekendFrom}
+                        to={shownHours.weekendTo}
+                        onChange={(weekendFrom, weekendTo) =>
+                          setHoursDraft({ ...shownHours, weekendFrom, weekendTo })
+                        }
+                      />
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={!hasHours(shownHours)}
+                          onClick={() => setHoursDraft(NO_HOURS)}
+                        >
+                          Use standard hours
+                        </Button>
+                      </div>
+                      {hoursError && <span className="text-xs text-destructive">{hoursError}</span>}
+                    </div>
+                  )}
+                </Fragment>
+              ))
+            )}
+          </div>
+        </div>
       </div>
 
       {/* The picker and the "make a new one" form are separate rows: side by
@@ -993,7 +1004,7 @@ function Step({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[320px] flex-col overflow-hidden rounded-xl border bg-card">
+    <div className="flex min-h-[160px] flex-col overflow-hidden rounded-xl border bg-card md:min-h-[320px]">
       <div className="flex items-center gap-2 border-b bg-muted px-3 py-2.5">
         <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
           Step {n}
@@ -1077,7 +1088,7 @@ function Row({
           type="button"
           aria-label={`Remove ${label}`}
           onClick={onRemove}
-          className="pr-3 text-muted-foreground hover:text-destructive"
+          className="self-stretch pr-3 text-muted-foreground hover:text-destructive max-sm:min-w-10 max-sm:pl-3"
         >
           <Icon name="x" size={13} />
         </button>

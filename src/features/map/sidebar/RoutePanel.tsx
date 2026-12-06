@@ -75,7 +75,7 @@ export function RoutePanel({
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
         <div className="flex min-w-0 flex-col">
           <span className="text-xs font-semibold text-foreground">
             Planned route · {route.stops.length} stops
@@ -88,11 +88,18 @@ export function RoutePanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="utility" size="sm" onClick={onOptimise} disabled={busy}>
+          <Button variant="utility" size="sm" className="max-md:min-h-9" onClick={onOptimise} disabled={busy}>
             <Icon name="refresh" size={13} />
             Re-optimise
           </Button>
-          <Button variant="ghost" size="sm" onClick={onClear} disabled={busy} title="Clear route">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-md:min-h-9 max-md:min-w-9"
+            onClick={onClear}
+            disabled={busy}
+            title="Clear route"
+          >
             <Icon name="trash" size={13} />
           </Button>
         </div>
@@ -135,7 +142,7 @@ export function RoutePanel({
                 )}
                 .
               </p>
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 flex flex-wrap gap-2 max-md:[&>button]:min-h-9">
                 <Button variant="primary" size="sm" onClick={onApplyProposal} disabled={busy}>
                   Apply
                 </Button>
@@ -149,7 +156,7 @@ export function RoutePanel({
             <Button
               variant="ghost"
               size="sm"
-              className="mt-1"
+              className="mt-1 max-md:min-h-9"
               onClick={onDismissProposal}
             >
               Close
@@ -174,7 +181,7 @@ export function RoutePanel({
             }}
             onDragEnd={() => setDragId(null)}
             className={cn(
-              'group flex items-center gap-2 rounded-md border-l-[3px] bg-card px-2 py-1.5',
+              'group flex min-w-0 items-center gap-2 rounded-md border-l-[3px] bg-card px-2 py-1.5',
               stop.issues.length > 0 ? 'border-l-[var(--status-warning)]' : 'border-l-primary',
               dragId === stop.consignmentId && 'opacity-50',
             )}
@@ -194,7 +201,7 @@ export function RoutePanel({
                 {stop.receiverCity ? ` · ${stop.receiverCity}` : ''}
               </span>
               {stop.issues.map((issue) => (
-                <span key={issue} className="text-[10px] text-warning">
+                <span key={issue} className="ix-clip text-[10px] text-warning">
                   {ISSUE_LABEL[issue]}
                 </span>
               ))}
@@ -202,10 +209,10 @@ export function RoutePanel({
 
             {/* Keyboard and touch path. Drag alone would make this unusable with a
                 keyboard and awkward on a long, scrolling list. */}
-            <span className="flex shrink-0 flex-col opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <span className="flex shrink-0 flex-col opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:flex-row max-md:gap-1 max-md:opacity-100">
               <button
                 type="button"
-                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
                 aria-label={`Move ${stop.orderNo} up`}
                 disabled={i === 0 || busy}
                 onClick={() => move(i, i - 1)}
@@ -214,7 +221,7 @@ export function RoutePanel({
               </button>
               <button
                 type="button"
-                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
                 aria-label={`Move ${stop.orderNo} down`}
                 disabled={i === order.length - 1 || busy}
                 onClick={() => move(i, i + 1)}

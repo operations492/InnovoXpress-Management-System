@@ -85,7 +85,7 @@ function DestCell({ task, onView }: { task: Task; onView: (id: string) => void }
   );
 }
 
-function DriverCell({ task, onAssign }: { task: Task; onAssign: (id: string) => void }) {
+export function DriverCell({ task, onAssign }: { task: Task; onAssign: (id: string) => void }) {
   const assigned = task.driverAssigned && !!task.driver;
   return (
     <button
@@ -120,7 +120,7 @@ function MenuItem({
   );
 }
 
-function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
+export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   return (
@@ -163,7 +163,7 @@ function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
 }
 
 /** The red tag a high-priority job carries on its leading column. */
-function HighTag() {
+export function HighTag() {
   return (
     <span
       title="High priority"

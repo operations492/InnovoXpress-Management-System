@@ -209,14 +209,14 @@ export function MessageThread({
   }
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col bg-card">
-      <header className="flex h-12 flex-none items-center gap-3 border-b px-4">
-        <span className="truncate text-sm font-semibold text-foreground">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+      <header className="flex h-12 flex-none items-center gap-3 border-b px-3 md:px-4 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9">
+        <span className="min-w-0 truncate text-sm font-semibold text-foreground">
           {conversation?.name ?? '…'}
         </span>
         {conversation?.type === 'SPACE' && (
           <>
-            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+            <span className="flex-none whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
               {conversation.memberCount} members
             </span>
             <span className="flex-1" />
@@ -232,7 +232,7 @@ export function MessageThread({
         )}
       </header>
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4">
         {hasNextPage && (
           <div className="mb-3 text-center">
             <Button size="sm" variant="ghost" onClick={loadOlder} disabled={isFetchingNextPage}>
@@ -255,11 +255,11 @@ export function MessageThread({
             return (
               <li
                 key={m.id}
-                className={`flex max-w-[75%] flex-col gap-0.5 ${mine ? 'items-end self-end' : 'items-start self-start'}`}
+                className={`flex min-w-0 max-w-[85%] flex-col gap-0.5 md:max-w-[75%] ${mine ? 'items-end self-end' : 'items-start self-start'}`}
               >
-                <span className="flex items-center gap-2 px-1">
+                <span className="flex min-w-0 max-w-full items-center gap-2 px-1">
                   {!mine && <Avatar name={nameFor(m.senderId)} size={20} />}
-                  <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+                  <span className="min-w-0 truncate font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                     {nameFor(m.senderId)} ·{' '}
                     {new Date(m.createdAt).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -277,7 +277,7 @@ export function MessageThread({
                 )}
                 {m.body && (
                   <span
-                    className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm ${
+                    className={`max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-sm ${
                       mine ? 'bg-accent text-foreground' : 'bg-muted text-foreground'
                     }`}
                   >
@@ -298,7 +298,7 @@ export function MessageThread({
         </div>
       )}
 
-      <div className="flex flex-none items-end gap-2 border-t p-3">
+      <div className="flex flex-none items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9 max-md:[&_textarea]:min-h-9 max-md:[&_textarea]:text-base [&_textarea]:min-w-0">
         {/* Any file type, 5 MB — the server decides what may be previewed. */}
         <input
           ref={fileInput}

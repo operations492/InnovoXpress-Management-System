@@ -268,7 +268,7 @@ export function InvoicePricePanel({
               <button
                 type="button"
                 onClick={() => toggle(g.id)}
-                className="flex w-full items-center gap-2 border-b bg-card px-2 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 border-b bg-card px-2 py-1.5 text-left hover:bg-accent max-md:min-h-10"
               >
                 <Icon
                   name="chevronRight"
@@ -364,7 +364,7 @@ export function InvoicePricePanel({
                                 <button
                                   type="button"
                                   aria-label="Remove this line"
-                                  className="text-muted-foreground hover:text-destructive"
+                                  className="shrink-0 text-muted-foreground hover:text-destructive max-md:p-1"
                                   onClick={() =>
                                     setManual((rows2) => rows2.filter((_, j) => j !== i))
                                   }
@@ -473,7 +473,7 @@ export function InvoicePricePanel({
           <div className="mt-2">
             <button
               type="button"
-              className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground hover:text-foreground max-md:min-h-9"
               onClick={() => setNotesOpen((o) => !o)}
             >
               <Icon
@@ -602,10 +602,13 @@ function Party({
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <>
-      <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+      <dt className="min-w-0 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </dt>
-      <dd className="text-right font-mono text-foreground">{value}</dd>
+      {/* A long client reference breaks rather than pushing the pane sideways. */}
+      <dd className="min-w-0 text-right font-mono text-foreground [overflow-wrap:anywhere]">
+        {value}
+      </dd>
     </>
   );
 }

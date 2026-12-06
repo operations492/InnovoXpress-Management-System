@@ -174,12 +174,13 @@ export function TasksPage() {
       </div>
 
       {/* Page tabs + filters */}
-      <div className="flex items-end justify-between border-b pr-4">
-        <div className="flex-1">
+      {/* Stacked on phones: tabs (scrolling sideways), then the filters. */}
+      <div className="flex flex-col border-b sm:flex-row sm:items-end sm:justify-between sm:pr-4">
+        <div className="min-w-0 flex-1 overflow-x-auto">
           <Tabs value={filters.tab} onChange={setTab} items={TAB_ITEMS} />
         </div>
         {filters.tab !== 'search' && (
-          <div className="flex gap-2 pb-2 pl-3">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-0 sm:pt-0 sm:pl-3">
             <DateFilterMenu
               dateFilter={filters.dateFilter}
               dateFrom={filters.dateFrom}
@@ -217,7 +218,7 @@ export function TasksPage() {
             onTableQ={setTableQ}
             actions={toolbarActions}
           />
-          <div className="min-h-0 flex-1 overflow-auto p-4">
+          <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
             <NewConsignmentCard open={showNewTask} onClose={() => setShowNewTask(false)} onCreate={onCreate} />
             <TaskTable
               rows={rows}

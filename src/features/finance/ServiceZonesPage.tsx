@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type ZoneListDto } from '@/lib/api';
 
-const GRID = 'grid grid-cols-[1fr_80px_80px] gap-2';
+const GRID = 'grid grid-cols-[minmax(0,1fr)_52px_52px] gap-2 sm:grid-cols-[1fr_80px_80px]';
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Unknown error';
@@ -67,7 +67,7 @@ export function ServiceZonesPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
         <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
           Service Zones
         </h1>
@@ -77,7 +77,7 @@ export function ServiceZonesPage() {
         </span>
       </div>
 
-      <div className="flex items-center justify-between px-4 pb-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 sm:px-4">
         <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
           Zone list directory
         </span>
@@ -94,13 +94,13 @@ export function ServiceZonesPage() {
         </Button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         <div className="min-w-0 flex-1">
           <div className="overflow-hidden rounded-xl border bg-card">
             <div
               className={cn(
                 GRID,
-                'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+                'border-b bg-muted px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground sm:px-4',
               )}
             >
               <span>Zone list</span>
@@ -122,7 +122,7 @@ export function ServiceZonesPage() {
                     key={l.id}
                     className={cn(
                       GRID,
-                      'relative items-center border-b border-l-2 border-border/60 px-4 py-2.5 transition-colors last:border-b-0',
+                      'relative min-h-10 items-center border-b border-l-2 border-border/60 px-3 py-2.5 transition-colors last:border-b-0 sm:min-h-0 sm:px-4',
                       isSel ? 'border-l-primary bg-accent' : 'border-l-transparent hover:bg-muted',
                     )}
                   >
@@ -158,7 +158,7 @@ export function ServiceZonesPage() {
         </div>
 
         <aside className="w-full shrink-0 lg:w-[384px]">
-          <div className="flex min-h-[440px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] lg:sticky lg:top-0 lg:h-[calc(100vh-180px)]">
+          <div className="flex min-h-[300px] flex-col overflow-hidden rounded-xl border bg-card shadow-[var(--elevation-1)] sm:min-h-[440px] lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)]">
             <ZoneListPanel
               key={selected?.id ?? 'empty'}
               list={selected}
@@ -261,8 +261,8 @@ function ZoneListPanel({ list, busy, onOpen, onSaved, onDelete }: ZoneListPanelP
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2.5 border-b bg-accent px-4 py-3">
-        <span className="rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+      <div className="flex items-center gap-2.5 border-b bg-accent px-3 py-3 sm:px-4">
+        <span className="shrink-0 rounded-md bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
           List
         </span>
         <h2 className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight text-foreground">
@@ -270,7 +270,7 @@ function ZoneListPanel({ list, busy, onOpen, onSaved, onDelete }: ZoneListPanelP
         </h2>
         <span
           className={cn(
-            'font-mono text-[10px] uppercase tracking-wide',
+            'shrink-0 font-mono text-[10px] uppercase tracking-wide',
             active ? 'text-primary' : 'text-muted-foreground',
           )}
         >
@@ -278,7 +278,7 @@ function ZoneListPanel({ list, busy, onOpen, onSaved, onDelete }: ZoneListPanelP
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">
@@ -323,7 +323,7 @@ function ZoneListPanel({ list, busy, onOpen, onSaved, onDelete }: ZoneListPanelP
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-3 py-3 sm:px-4">
         {confirmingDelete ? (
           <>
             <span className="text-xs text-muted-foreground">Delete this list?</span>

@@ -28,7 +28,7 @@ export function MapFilterBar({ state, dispatch }: MapFilterBarProps) {
      * control rather than on the row: the row is wider than the buttons, and a
      * drag starting in the gap beside them should pan the map, not be swallowed.
      */
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <div className="pointer-events-auto">
         <DateFilterMenu
           align="left"

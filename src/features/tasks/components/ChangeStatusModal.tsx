@@ -68,21 +68,26 @@ export function ChangeStatusModal({ open, onClose, task, onSave }: ChangeStatusM
               type="button"
               onClick={() => setChoice(s)}
               className={cn(
-                'ix-reset-btn flex items-center gap-3 rounded-md border p-2.5 text-left transition-colors',
+                'ix-reset-btn flex items-start gap-3 rounded-md border p-3 text-left transition-colors sm:items-center sm:p-2.5',
                 selected ? 'border-primary bg-accent' : 'border-border hover:bg-muted',
               )}
             >
               <span
                 aria-hidden
                 className={cn(
-                  'grid size-3.5 shrink-0 place-items-center rounded-full border-2',
+                  'mt-1 grid size-3.5 shrink-0 place-items-center rounded-full border-2 sm:mt-0',
                   selected ? 'border-primary' : 'border-input',
                 )}
               >
                 {selected && <span className="size-1.5 rounded-full bg-primary" />}
               </span>
-              <StatusChip status={s} />
-              <span className="text-xs text-muted-foreground">{STATUS_META[s]?.description ?? ''}</span>
+              {/* Phones stack the chip over its description so the text is not squeezed to a sliver. */}
+              <span className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <StatusChip status={s} />
+                <span className="min-w-0 text-xs text-muted-foreground">
+                  {STATUS_META[s]?.description ?? ''}
+                </span>
+              </span>
             </button>
           );
         })}

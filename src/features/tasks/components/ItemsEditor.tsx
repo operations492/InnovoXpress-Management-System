@@ -28,8 +28,10 @@ export function ItemsEditor({ items, onAdd, onEdit, onDelete, readOnly }: ItemsE
 
   return (
     <div>
-      <div className="mb-2 flex items-center">
-        <div className="t-section flex-1 text-foreground">Consignment Items</div>
+      {/* Add Item sits outside the sideways-scrolling table so it is always in
+          reach; on phones it grows to a 36px tap target. */}
+      <div className="mb-2 flex items-center gap-2 max-md:[&_button]:min-h-9">
+        <div className="t-section min-w-0 flex-1 truncate text-foreground">Consignment Items</div>
         {!readOnly && onAdd && (
           <Button size="sm" variant="utility" leadingIcon={<Icon name="plus" size={14} />} onClick={onAdd}>
             Add Item
@@ -37,8 +39,10 @@ export function ItemsEditor({ items, onAdd, onEdit, onDelete, readOnly }: ItemsE
         )}
       </div>
 
+      {/* A floor on the table width: narrower than this the figures crush
+          together, so on phones the table scrolls sideways instead. */}
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse border">
+        <table className="w-full border-collapse border max-md:min-w-[640px]">
           <thead>
             <tr className="t-table-head">
               <th className={cn(TH, 'w-[64px] text-right')}>Qty</th>
@@ -48,7 +52,7 @@ export function ItemsEditor({ items, onAdd, onEdit, onDelete, readOnly }: ItemsE
               <th className={cn(TH, 'w-[88px] text-right')}>Width (in)</th>
               <th className={cn(TH, 'w-[92px] text-right')}>Height (in)</th>
               <th className={cn(TH, 'w-[84px] text-right')}>Cubic</th>
-              {!readOnly && <th className={cn(TH, 'w-[70px]')} aria-label="Actions" />}
+              {!readOnly && <th className={cn(TH, 'w-[70px] max-md:w-[96px]')} aria-label="Actions" />}
             </tr>
           </thead>
           <tbody>
@@ -70,7 +74,7 @@ export function ItemsEditor({ items, onAdd, onEdit, onDelete, readOnly }: ItemsE
                 <td className={cn(TD, NUM)}>{decimal(it.cubic, 4)}</td>
                 {!readOnly && (
                   <td className={cn(TD, 'text-right')}>
-                    <div className="inline-flex gap-0.5">
+                    <div className="inline-flex gap-0.5 max-md:[&_button]:min-h-9 max-md:[&_button]:min-w-9">
                       <IconButton size="sm" title="Edit item" onClick={() => onEdit?.(i)}>
                         <Icon name="pencil" size={14} />
                       </IconButton>
