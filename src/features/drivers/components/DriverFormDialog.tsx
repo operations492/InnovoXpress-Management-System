@@ -8,18 +8,20 @@
  * documents finished without hunting for the row. Editing shows the same login
  * again, password included, with a way to generate a new one.
  *
- * Documents picked before the driver exists are held here and uploaded straight
- * after the create, because an upload needs the driver's id.
+ * A picked photo or ID card is only staged here, with a local preview: nothing
+ * reaches Storage until "Save changes" — or, for a new driver, "Add driver",
+ * which uploads them straight after the create because an upload needs the
+ * driver's id. Closing without saving discards them.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type DriverCredentialsDto } from '@/lib/api';
 import { Button, Icon, Input, Modal } from '@/ui';
-import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { useDriversStore } from '@/store/DriversProvider';
 import { DRIVERS_KEY } from '@/store/TasksProvider';
 import type { Driver, DriverDocKind, DriverPatch } from '@/domain/driver';
+import { DriverDocSlot, prepareDriverDoc } from './DriverDocSlot';
 
 interface DriverFormDialogProps {
   open: boolean;
@@ -34,6 +36,8 @@ const DOCS: Array<{ kind: DriverDocKind; label: string; hint: string }> = [
 ];
 
 const t = (v: string) => v.trim();
+
+const labelOf = (kind: DriverDocKind) => DOCS.find((d) => d.kind === kind)?.label ?? 'Document';
 
 function reason(e: unknown): string {
   if (e instanceof ApiError || e instanceof Error) return e.message;
@@ -61,22 +65,38 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Documents chosen before the driver exists, with local previews.
+  // Documents picked but not yet saved, with local blob-URL previews.
   const [pending, setPending] = useState<Partial<Record<DriverDocKind, File>>>({});
   const [previews, setPreviews] = useState<Partial<Record<DriverDocKind, string>>>({});
+  // Mirrors `previews`, written only by swapPreview, so the unmount cleanup sees
+  // the latest blob URLs rather than the ones from the first render.
+  const previewsRef = useRef<Partial<Record<DriverDocKind, string>>>({});
   const [uploading, setUploading] = useState<DriverDocKind | null>(null);
-  const inputs = useRef<Partial<Record<DriverDocKind, HTMLInputElement | null>>>({});
 
   const [showPassword, setShowPassword] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
 
+  // Each blob URL is revoked when its own preview is replaced or dropped (see
+  // swapPreview). Whatever is still staged when the dialog unmounts — closed
+  // without saving — is discarded, and its URL revoked, here.
   useEffect(
     () => () => {
-      for (const url of Object.values(previews)) if (url) URL.revokeObjectURL(url);
+      for (const url of Object.values(previewsRef.current)) if (url) URL.revokeObjectURL(url);
     },
-    [previews],
+    [],
   );
+
+  /** Set or clear one kind's preview, revoking only the blob URL it replaces. */
+  const swapPreview = (kind: DriverDocKind, url: string | null) => {
+    const old = previewsRef.current[kind];
+    if (old) URL.revokeObjectURL(old);
+    const next = { ...previewsRef.current };
+    if (url) next[kind] = url;
+    else delete next[kind];
+    previewsRef.current = next;
+    setPreviews(next);
+  };
 
   const credentialsKey = ['drivers', driverId, 'credentials'] as const;
   const credentials = useQuery({
@@ -99,6 +119,8 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
   const valid = t(name) !== '' && t(code) !== '' && t(mobile) !== '';
   const dirty =
     t(name) !== saved.name || t(code) !== (saved.code ?? '') || t(mobile) !== (saved.mobile ?? '');
+  // A staged document is an unsaved change too.
+  const docsDirty = Object.keys(pending).length > 0;
 
   const copy = (label: string, value: string) => {
     void navigator.clipboard
@@ -107,31 +129,39 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
       .catch(() => flash(`Could not copy the ${label.toLowerCase()}`));
   };
 
-  const upload = async (id: string, kind: DriverDocKind, file: File) => {
-    const label = DOCS.find((d) => d.kind === kind)?.label ?? 'Document';
+  /** True once stored; false after flashing why it was not. */
+  const upload = async (id: string, kind: DriverDocKind, file: File): Promise<boolean> => {
     setUploading(kind);
     try {
       await store.uploadDocument(id, kind, file);
       await qc.invalidateQueries({ queryKey: ['drivers', id, 'documents'] });
+      return true;
     } catch (e) {
-      flash(`${label} did not upload: ${reason(e)}`);
+      flash(`${labelOf(kind)} did not upload: ${reason(e)}`);
+      return false;
     } finally {
       setUploading(null);
     }
   };
 
-  const pick = (kind: DriverDocKind, file: File | undefined) => {
-    if (file) {
-      if (driverId) {
-        void upload(driverId, kind, file);
-      } else {
-        setPending((p) => ({ ...p, [kind]: file }));
-        setPreviews((p) => ({ ...p, [kind]: URL.createObjectURL(file) }));
-      }
+  // Stage only, in both modes: the upload waits for Save changes / Add driver.
+  const pick = async (kind: DriverDocKind, file: File) => {
+    const ready = await prepareDriverDoc(file).catch((e: unknown) => reason(e));
+    if (typeof ready === 'string') {
+      flash(`${labelOf(kind)}: ${ready}`);
+      return;
     }
-    // Clear the input so re-picking the same file still fires onChange.
-    const el = inputs.current[kind];
-    if (el) el.value = '';
+    setPending((p) => ({ ...p, [kind]: ready }));
+    swapPreview(kind, URL.createObjectURL(ready));
+  };
+
+  const unstage = (kind: DriverDocKind) => {
+    setPending((p) => {
+      const next = { ...p };
+      delete next[kind];
+      return next;
+    });
+    swapPreview(kind, null);
   };
 
   const add = async () => {
@@ -151,12 +181,11 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
       setSaved(values);
       setDriverId(account.driverId);
       flash(`${values.name} added — their app login is ready`);
+      // A document that fails stays staged, so Save changes can retry it.
       for (const kind of Object.keys(pending) as DriverDocKind[]) {
         const file = pending[kind];
-        if (file) await upload(account.driverId, kind, file);
+        if (file && (await upload(account.driverId, kind, file))) unstage(kind);
       }
-      setPending({});
-      setPreviews({});
     } catch (e) {
       setError(reason(e));
     } finally {
@@ -165,15 +194,30 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
   };
 
   const save = async () => {
-    if (!driverId || !valid || !dirty || busy) return;
-    const patch: DriverPatch = {};
-    if (t(name) !== saved.name) patch.name = t(name);
-    if (t(code) !== saved.code) patch.code = t(code);
-    if (t(mobile) !== saved.mobile) patch.mobile = t(mobile);
+    if (!driverId || !valid || !(dirty || docsDirty) || busy || uploading !== null) return;
     setBusy(true);
     setError(null);
     try {
-      await store.update(driverId, patch);
+      if (dirty) {
+        const patch: DriverPatch = {};
+        if (t(name) !== saved.name) patch.name = t(name);
+        if (t(code) !== saved.code) patch.code = t(code);
+        if (t(mobile) !== saved.mobile) patch.mobile = t(mobile);
+        await store.update(driverId, patch);
+        // The server holds these now, so a retry after a failed upload resends
+        // only the documents.
+        setSaved({ name: t(name), code: t(code), mobile: t(mobile) });
+      }
+      // Staged documents go up one at a time; each one that lands is unstaged.
+      let allUploaded = true;
+      for (const kind of Object.keys(pending) as DriverDocKind[]) {
+        const file = pending[kind];
+        if (!file) continue;
+        if (await upload(driverId, kind, file)) unstage(kind);
+        else allUploaded = false;
+      }
+      // A failure was already flashed; stay open with it still staged.
+      if (!allUploaded) return;
       flash(`${t(name)} saved`);
       onClose();
     } catch (e) {
@@ -216,7 +260,12 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
             {editing ? 'Close' : 'Cancel'}
           </Button>
           {editing ? (
-            <Button variant="primary" size="sm" onClick={save} disabled={!valid || !dirty || busy}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={save}
+              disabled={!valid || !(dirty || docsDirty) || busy || uploading !== null}
+            >
               {busy ? 'Saving…' : 'Save changes'}
             </Button>
           ) : (
@@ -329,58 +378,37 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
         {/* -------- Documents -------- */}
         <Section
           title="Documents"
-          hint="PNG, JPEG or WebP. The file type is checked by its actual bytes, not its name."
+          hint="PNG, JPEG (including JFIF) or WebP, up to 10 MB. The type is checked by the file’s bytes, not its name."
         >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {DOCS.map(({ kind, label, hint }) => {
-              const url = editing
-                ? kind === 'photo'
-                  ? docs.data?.photoUrl
-                  : docs.data?.idCardUrl
-                : previews[kind];
-              return (
-                <div key={kind} className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">{label}</span>
-                  <div
-                    className={cn(
-                      'grid aspect-[16/9] place-items-center overflow-hidden rounded-md border bg-muted/40',
-                      !url && 'border-dashed',
-                    )}
-                  >
-                    {editing && docs.isPending ? (
-                      <span className="text-xs text-muted-foreground">Loading…</span>
-                    ) : url ? (
-                      <img src={url} alt={label} className="size-full object-cover" />
-                    ) : (
-                      <span className="flex flex-col items-center gap-1 text-muted-foreground">
-                        <Icon name={kind === 'photo' ? 'user' : 'receipt'} size={20} />
-                        <span className="text-xs">Nothing uploaded</span>
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {!editing && pending[kind] ? 'Uploads when you add the driver.' : hint}
-                  </p>
-                  <input
-                    ref={(el) => {
-                      inputs.current[kind] = el;
-                    }}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => pick(kind, e.target.files?.[0])}
-                  />
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={uploading !== null || busy}
-                    onClick={() => inputs.current[kind]?.click()}
-                  >
-                    {uploading === kind ? 'Uploading…' : url ? 'Replace' : 'Upload'}
-                  </Button>
-                </div>
-              );
-            })}
+            {DOCS.map(({ kind, label, hint }) => (
+              <DriverDocSlot
+                key={kind}
+                kind={kind}
+                label={label}
+                hint={
+                  pending[kind]
+                    ? editing
+                      ? 'Not saved yet — uploads when you save.'
+                      : 'Uploads when you add the driver.'
+                    : hint
+                }
+                src={
+                  previews[kind] ??
+                  (editing
+                    ? kind === 'photo'
+                      ? docs.data?.photoUrl
+                      : docs.data?.idCardUrl
+                    : null)
+                }
+                loading={editing && docs.isPending && !previews[kind]}
+                staged={!!pending[kind]}
+                onPick={(f) => void pick(kind, f)}
+                onUndo={() => unstage(kind)}
+                disabled={busy || uploading !== null}
+                busyLabel={uploading === kind ? 'Uploading…' : null}
+              />
+            ))}
           </div>
         </Section>
       </div>

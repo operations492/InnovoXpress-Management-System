@@ -1,16 +1,19 @@
 /**
  * The driver's photo and ID card.
  *
- * Both are uploaded one at a time and replace whatever was there. The links are
- * short-lived signed URLs, so this fetches them fresh when it opens rather than
- * holding one from an earlier render.
+ * A picked file is only staged: it shows in its slot marked "Not saved" and
+ * nothing reaches Storage until the operator presses Save. Closing without
+ * saving throws it away. Save uploads the staged documents one at a time, each
+ * replacing whatever was there; one that fails stays staged so Save can be
+ * pressed again. The links are short-lived signed URLs, so this fetches them
+ * fresh when it opens rather than holding one from an earlier render.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Button, Icon, Modal } from '@/ui';
-import { cn } from '@/lib/utils';
+import { Button, Modal } from '@/ui';
 import { useDriverActions } from '../hooks/useDriverActions';
+import { DriverDocSlot, prepareDriverDoc } from './DriverDocSlot';
 import type { Driver, DriverDocKind } from '@/domain/driver';
 
 interface DriverDocumentsDialogProps {
@@ -32,8 +35,23 @@ export function DriverDocumentsDialog({
   onClose,
 }: DriverDocumentsDialogProps) {
   const actions = useDriverActions();
-  const [busy, setBusy] = useState<DriverDocKind | null>(null);
-  const inputs = useRef<Partial<Record<DriverDocKind, HTMLInputElement | null>>>({});
+  /** Picked files waiting for Save. */
+  const [pending, setPending] = useState<Partial<Record<DriverDocKind, File>>>({});
+  /** Blob URLs previewing the staged files. */
+  const [previews, setPreviews] = useState<Partial<Record<DriverDocKind, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<DriverDocKind | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  // Mirror of the live blob URLs, mutated in place (never reassigned) so the
+  // unmount cleanup below sees the latest set and revokes every one of them.
+  const blobs = useRef<Partial<Record<DriverDocKind, string>>>({});
+
+  useEffect(() => {
+    const live = blobs.current;
+    return () => {
+      for (const url of Object.values(live)) if (url) URL.revokeObjectURL(url);
+    };
+  }, []);
 
   const docs = useQuery({
     queryKey: ['drivers', driver.id, 'documents'],
@@ -47,74 +65,122 @@ export function DriverDocumentsDialog({
   const urlFor = (kind: DriverDocKind) =>
     kind === 'photo' ? docs.data?.photoUrl : docs.data?.idCardUrl;
 
-  const pick = async (kind: DriverDocKind, file: File | undefined) => {
-    if (!file) return;
-    setBusy(kind);
-    const ok = await actions.upload(driver, kind, file);
-    setBusy(null);
-    if (ok) await docs.refetch();
-    // Clear the input so re-picking the same file still fires onChange.
-    const el = inputs.current[kind];
-    if (el) el.value = '';
+  /** Swap the preview for one slot, revoking the blob it replaces (that slot's only). */
+  const setPreview = (kind: DriverDocKind, url?: string) => {
+    const old = blobs.current[kind];
+    if (old) URL.revokeObjectURL(old);
+    if (url) blobs.current[kind] = url;
+    else delete blobs.current[kind];
+    setPreviews({ ...blobs.current });
+  };
+
+  /** Stage a picked file — nothing is uploaded until Save. */
+  const pick = async (kind: DriverDocKind, file: File) => {
+    const ready = await prepareDriverDoc(file);
+    if (typeof ready === 'string') {
+      setPickError(ready);
+      return;
+    }
+    setPickError(null);
+    setPending((p) => ({ ...p, [kind]: ready }));
+    setPreview(kind, URL.createObjectURL(ready));
+  };
+
+  const unstage = (kind: DriverDocKind) => {
+    setPending((p) => {
+      const next = { ...p };
+      delete next[kind];
+      return next;
+    });
+    setPreview(kind, undefined);
+  };
+
+  /** Closing without saving discards whatever is staged. */
+  const close = () => {
+    for (const url of Object.values(blobs.current)) if (url) URL.revokeObjectURL(url);
+    for (const kind of Object.keys(blobs.current) as DriverDocKind[]) delete blobs.current[kind];
+    setPreviews({});
+    setPending({});
+    setPickError(null);
+    onClose();
+  };
+
+  const stagedKinds = SLOTS.map((s) => s.kind).filter((kind) => pending[kind]);
+
+  /**
+   * Upload each staged document in turn. The hook toasts each outcome; a
+   * failure stays staged and the dialog stays open so Save can be retried.
+   */
+  const save = async () => {
+    if (stagedKinds.length === 0) return;
+    setSaving(true);
+    const done: DriverDocKind[] = [];
+    for (const kind of stagedKinds) {
+      const file = pending[kind];
+      if (!file) continue;
+      setUploadingKind(kind);
+      const saved = await actions.upload(driver, kind, file);
+      if (saved) done.push(kind);
+    }
+    setUploadingKind(null);
+    // Refetch before dropping the previews, so a slot never flashes the old
+    // signed link between its staged blob and the freshly uploaded file.
+    await docs.refetch();
+    for (const kind of done) unstage(kind);
+    setSaving(false);
+    if (done.length === stagedKinds.length) close();
   };
 
   return (
-    <Modal open={open} title={`${driver.name} — documents`} onClose={onClose} width={560}>
+    <Modal
+      open={open}
+      title={`${driver.name} — documents`}
+      onClose={close}
+      width={560}
+      footer={
+        canEdit ? (
+          <>
+            <Button variant="utility" size="sm" disabled={saving} onClick={close}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={stagedKinds.length === 0 || saving}
+              onClick={() => void save()}
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {SLOTS.map(({ kind, label, hint }) => {
-          const url = urlFor(kind);
-          return (
-            <div key={kind} className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">{label}</span>
-
-              <div
-                className={cn(
-                  'grid aspect-[4/3] place-items-center overflow-hidden rounded-md border bg-muted/40',
-                  !url && 'border-dashed',
-                )}
-              >
-                {docs.isPending ? (
-                  <span className="text-xs text-muted-foreground">Loading…</span>
-                ) : url ? (
-                  <img src={url} alt={label} className="size-full object-cover" />
-                ) : (
-                  <span className="flex flex-col items-center gap-1 text-muted-foreground">
-                    <Icon name={kind === 'photo' ? 'user' : 'receipt'} size={20} />
-                    <span className="text-xs">Nothing uploaded</span>
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-muted-foreground">{hint}</p>
-
-              {canEdit && (
-                <>
-                  <input
-                    ref={(el) => {
-                      inputs.current[kind] = el;
-                    }}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => void pick(kind, e.target.files?.[0])}
-                  />
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={busy !== null}
-                    onClick={() => inputs.current[kind]?.click()}
-                  >
-                    {busy === kind ? 'Uploading…' : url ? 'Replace' : 'Upload'}
-                  </Button>
-                </>
-              )}
-            </div>
-          );
-        })}
+        {SLOTS.map(({ kind, label, hint }) => (
+          <DriverDocSlot
+            key={kind}
+            kind={kind}
+            label={label}
+            hint={pending[kind] ? 'Not saved yet — uploads when you save.' : hint}
+            src={previews[kind] ?? urlFor(kind)}
+            loading={docs.isPending && !previews[kind]}
+            staged={!!pending[kind]}
+            onPick={canEdit ? (f) => void pick(kind, f) : undefined}
+            onUndo={() => unstage(kind)}
+            disabled={saving}
+            busyLabel={uploadingKind === kind ? 'Uploading…' : null}
+          />
+        ))}
       </div>
 
+      {pickError && (
+        <p role="alert" className="mt-3 text-xs text-danger">
+          {pickError}
+        </p>
+      )}
+
       <p className="mt-4 text-xs text-muted-foreground">
-        PNG, JPEG or WebP. The file type is checked by its actual bytes, not its name.
+        PNG, JPEG (including JFIF) or WebP, up to 10 MB.
       </p>
     </Modal>
   );
