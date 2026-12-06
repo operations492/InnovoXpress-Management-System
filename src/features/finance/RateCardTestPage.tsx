@@ -72,7 +72,7 @@ export function RateCardTestPage() {
   const [deliveryWait, setDeliveryWait] = useState('0');
   const [on, setOn] = useState(today());
 
-  // Extras are priced per service level, so the list follows the level picked.
+  // Additional services are priced per service level, so the list follows the level picked.
   const services = useQuery({
     queryKey: ['cardServices', cardId, serviceLevelId],
     queryFn: () => api.listCardServices(cardId, serviceLevelId),
@@ -147,7 +147,7 @@ export function RateCardTestPage() {
     });
 
   // The pickup box is context; only a destination and a level are needed to get
-  // a price. Wait for the level's extras so a tick is never dropped mid-load.
+  // a price. Wait for the level's additional services so a tick is never dropped mid-load.
   const ready = delivery.trim() && serviceLevelId && !services.isLoading;
 
   return (

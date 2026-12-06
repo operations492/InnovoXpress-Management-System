@@ -4,8 +4,10 @@
  *
  * A price belongs to one (service level, delivery zone). Freight items are
  * listed for reference only: every freight item uses the same zone prices.
- * Extra-service prices are set per service level (its Extras button), and the
- * after-hours range is set once for the whole card (header).
+ * Additional Services are added per service level (its Additional Services
+ * button), each at this customer's price; the After Hour Charge carries its
+ * times there too. A service level is on the card while it has a zone price or
+ * an additional service.
  *
  * Stability rules this page is built around — each one closes a way the old
  * editor lost or invented numbers:
@@ -25,12 +27,18 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Icon } from '@/ui';
 import { useToast } from '@/components/Toast';
-import { api, type AfterHoursDto, type RateCardDetailDto, type RouteRateDto } from '@/lib/api';
-import { ADDITIONAL_SERVICES_KEY } from '@/store/AdditionalServicesProvider';
-import { describeHours, hasHours } from './components/ServiceHoursModal';
-import { AfterHoursDialog } from './components/rateCard/AfterHoursDialog';
+import {
+  api,
+  type CardLevelServiceDto,
+  type RateCardDetailDto,
+  type RouteRateDto,
+  type ServiceLevelDto,
+} from '@/lib/api';
+import { REFERENCE_KEY } from '@/store/TasksProvider';
+import { AdditionalServicesDialog } from './components/rateCard/AdditionalServicesDialog';
 import { ConfirmModal } from './components/rateCard/ConfirmModal';
-import { ExtrasDialog } from './components/rateCard/ExtrasDialog';
+import { InlineCreate } from './components/rateCard/InlineCreate';
+import { LevelServicesSummary } from './components/rateCard/LevelServicesSummary';
 import { RateForm } from './components/rateCard/RateForm';
 import { AddRow, Note, Row, Step, TextLink } from './components/rateCard/StepPanel';
 import {
@@ -108,9 +116,14 @@ interface Draft {
 interface LevelOnCard {
   id: string;
   name: string;
-  /** Zone prices saved for it; 0 means it is on the card only for this session. */
+  /** Zone prices saved for it. */
   count: number;
+  /** Additional services saved for it. With no prices either, it is on the card only for this session. */
+  services: CardLevelServiceDto[];
 }
+
+/** Inactive levels too: a retired level this card still prices must keep its name. */
+const LEVELS_KEY = ['serviceLevels', { includeInactive: true }];
 
 function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto }) {
   const navigate = useNavigate();
@@ -145,20 +158,13 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     queryKey: ['zoneList', zoneListId],
     queryFn: () => api.getZoneList(zoneListId),
   });
-  // Inactive levels too: a retired level this card still prices must keep its name.
   const levelCatalogue = useQuery({
-    queryKey: ['serviceLevels', { includeInactive: true }],
+    queryKey: LEVELS_KEY,
     queryFn: () => api.listServiceLevels({ includeInactive: true }),
   });
   const freightItems = useQuery({
     queryKey: ['freightItems'],
     queryFn: () => api.listFreightItems(),
-  });
-  // Same key as the Additional Services screen; read for the standard after-hours range.
-  const extrasCatalogue = useQuery({
-    queryKey: ADDITIONAL_SERVICES_KEY,
-    queryFn: () => api.listAdditionalServices({ includeInactive: true }),
-    staleTime: 60_000,
   });
 
   const rates = card.rates;
@@ -174,7 +180,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
 
   /*
    * Levels added in this sitting, or that lost their last price in it. They
-   * have no saved price, so without this they would vanish the moment
+   * have nothing saved, so without this they would vanish the moment
    * something else was selected.
    */
   const [sessionLevels, setSessionLevels] = useState<string[]>([]);
@@ -188,18 +194,54 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   const priced = new Map<string, number>();
   for (const r of rates) priced.set(r.serviceLevel.id, (priced.get(r.serviceLevel.id) ?? 0) + 1);
 
-  const onCard = new Set<string>([...priced.keys(), ...sessionLevels, ...(sl ? [sl] : [])]);
+  const servicesByLevel = new Map<string, CardLevelServiceDto[]>();
+  for (const s of card.services) {
+    const list = servicesByLevel.get(s.serviceLevelId) ?? [];
+    list.push(s);
+    servicesByLevel.set(s.serviceLevelId, list);
+  }
+
+  const onCard = new Set<string>([
+    ...priced.keys(),
+    ...servicesByLevel.keys(),
+    ...sessionLevels,
+    ...(sl ? [sl] : []),
+  ]);
   const catalogueOrder = (levelCatalogue.data ?? []).map((l) => l.id);
   const levels: LevelOnCard[] = [
     ...catalogueOrder.filter((id) => onCard.has(id)),
     ...[...onCard].filter((id) => !catalogueOrder.includes(id)),
   ]
     .filter((id) => names.has(id))
-    .map((id) => ({ id, name: names.get(id) as string, count: priced.get(id) ?? 0 }));
+    .map((id) => ({
+      id,
+      name: names.get(id) as string,
+      count: priced.get(id) ?? 0,
+      services: servicesByLevel.get(id) ?? [],
+    }));
   const addableLevels = (levelCatalogue.data ?? []).filter((l) => l.active && !onCard.has(l.id));
 
   const levelName = (id: string | null) => (id && names.get(id)) || 'This service level';
   const zoneName = (id: string | null) => zones.find((z) => z.id === id)?.name ?? 'this zone';
+
+  // ----------------------------------------------------------------- zones
+
+  /*
+   * Step 3 lists only the zones a level prices, plus the ones added to it in
+   * this sitting (and the selected one). The same keep-alive as levels: a zone
+   * added but not yet priced must not vanish when another is clicked.
+   */
+  const [sessionZones, setSessionZones] = useState<Record<string, string[]>>({});
+  const keepZone = (level: string, zone: string) =>
+    setSessionZones((prev) => {
+      const list = prev[level] ?? [];
+      return list.includes(zone) ? prev : { ...prev, [level]: [...list, zone] };
+    });
+  const zoneShown = (level: string, zone: string) =>
+    rateFor(level, zone) !== null || (sessionZones[level] ?? []).includes(zone);
+
+  const levelZones = sl ? zones.filter((z) => z.id === to || zoneShown(sl, z.id)) : [];
+  const addableZones = sl ? zones.filter((z) => !levelZones.some((x) => x.id === z.id)) : [];
 
   // ----------------------------------------------------------------- draft
 
@@ -255,12 +297,16 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   /** Move to another cell. Changing the freight item never goes through here: it is not part of a price. */
   const pickCell = (patch: { sl?: string; to?: string }) => {
     const nextSl = patch.sl ?? sl;
-    const nextTo = patch.to ?? to;
+    let nextTo = patch.to ?? to;
+    // A zone carried over from another level that this one neither prices nor
+    // added is dropped, so Step 3 shows only what was chosen for this level.
+    if (patch.sl && patch.to === undefined && nextTo && !zoneShown(patch.sl, nextTo)) nextTo = null;
     const leaving = draft !== null && (draft.sl !== nextSl || draft.to !== nextTo);
     guard(() => {
       if (leaving) setDraft(null);
       if (patch.sl) keepLevel(patch.sl);
-      setSelection(patch);
+      if (patch.to && nextSl) keepZone(nextSl, patch.to);
+      setSelection(patch.sl ? { sl: patch.sl, to: nextTo } : { to: nextTo });
     }, leaving);
   };
 
@@ -272,8 +318,10 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
 
   // ------------------------------------------------------------- mutations
 
+  const patchCard = (fn: (c: RateCardDetailDto) => RateCardDetailDto) =>
+    qc.setQueryData<RateCardDetailDto>(cardKey, (old) => (old ? fn(old) : old));
   const patchRates = (fn: (rates: RouteRateDto[]) => RouteRateDto[]) =>
-    qc.setQueryData<RateCardDetailDto>(cardKey, (old) => (old ? { ...old, rates: fn(old.rates) } : old));
+    patchCard((c) => ({ ...c, rates: fn(c.rates) }));
 
   /*
    * Every write: cancel any in-flight read (it would land stale), put the
@@ -298,8 +346,9 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     onMutate: () => qc.cancelQueries({ queryKey: cardKey }),
     onSuccess: async (_v, r) => {
       patchRates((rs) => rs.filter((x) => x.id !== r.id));
-      // Its level stays listed even if that was its last price.
+      // Its level and its zone stay listed even if that was their last price.
       keepLevel(r.serviceLevel.id);
+      keepZone(r.serviceLevel.id, r.toZone.id);
       await qc.invalidateQueries({ queryKey: cardKey });
       // Only the removed cell's edits go; whatever is selected now is untouched.
       setDraft((d) => (d && d.sl === r.serviceLevel.id && d.to === r.toZone.id ? null : d));
@@ -308,9 +357,15 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     },
   });
 
-  /** Take a level off the card locally: its session entry, its edits, its selection. */
+  /** Take a level off the card locally: its session entries, its edits, its selection. */
   const forgetLevel = (id: string) => {
     setSessionLevels((prev) => prev.filter((x) => x !== id));
+    setSessionZones((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setDraft((d) => (d && d.sl === id ? null : d));
     setParams(
       (prev) => {
@@ -328,7 +383,12 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     mutationFn: (id: string) => api.removeCardServiceLevel(cardId, id),
     onMutate: () => qc.cancelQueries({ queryKey: cardKey }),
     onSuccess: async (_v, id) => {
-      patchRates((rs) => rs.filter((r) => r.serviceLevel.id !== id));
+      // The server deleted both its zone prices and its additional services.
+      patchCard((c) => ({
+        ...c,
+        rates: c.rates.filter((r) => r.serviceLevel.id !== id),
+        services: c.services.filter((s) => s.serviceLevelId !== id),
+      }));
       qc.removeQueries({ queryKey: ['cardServices', cardId, id] });
       await qc.invalidateQueries({ queryKey: cardKey });
       forgetLevel(id);
@@ -338,7 +398,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   });
 
   const askRemoveLevel = (level: LevelOnCard) => {
-    if (level.count === 0) {
+    if (level.count === 0 && level.services.length === 0) {
       // Never saved: nothing on the server to delete, only local edits to protect.
       guard(() => forgetLevel(level.id), draft?.sl === level.id);
       return;
@@ -346,6 +406,25 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     removeLevel.reset();
     setRemovingLevel(level);
   };
+
+  /** "+ Create a new service level…": the inline form under the dropdown. */
+  const [creatingLevel, setCreatingLevel] = useState(false);
+  const createLevel = useMutation({
+    mutationFn: (name: string) => api.createServiceLevel({ name }),
+    onSuccess: (level) => {
+      // Into the catalogue cache first, so its row has a name before the refetch lands.
+      qc.setQueryData<ServiceLevelDto[]>(LEVELS_KEY, (old) =>
+        old ? [...old.filter((l) => l.id !== level.id), level] : old,
+      );
+      void qc.invalidateQueries({ queryKey: ['serviceLevels'] });
+      void qc.invalidateQueries({ queryKey: REFERENCE_KEY });
+      setCreatingLevel(false);
+      // On the card for this session even if a draft elsewhere keeps it from being selected.
+      keepLevel(level.id);
+      pickCell({ sl: level.id });
+      flash(`${level.name} created and added to this card`);
+    },
+  });
 
   const edit = (key: RateFieldKey, value: string) => {
     if (!sl || !to) return;
@@ -355,22 +434,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     setDraft(sameValues(values, valuesOf(saved)) ? null : { sl, to, values });
   };
 
-  // ------------------------------------------------------------ after hours
-
-  const [hoursOpen, setHoursOpen] = useState(false);
-  const cardHours: AfterHoursDto | null = card.hours ?? null;
-  const ownHours = cardHours && hasHours(cardHours) ? cardHours : null;
-  const afterHoursService = (extrasCatalogue.data ?? []).find((s) => s.trigger === 'AFTER_HOURS');
-  const standardHours: AfterHoursDto | null =
-    afterHoursService?.hours && hasHours(afterHoursService.hours) ? afterHoursService.hours : null;
-  const effectiveHours = ownHours ?? standardHours;
-  const hoursText = effectiveHours
-    ? describeHours(effectiveHours)
-    : extrasCatalogue.isPending
-      ? 'Loading…'
-      : 'Not set';
-
-  const [extrasFor, setExtrasFor] = useState<{ id: string; name: string } | null>(null);
+  const [servicesFor, setServicesFor] = useState<{ id: string; name: string } | null>(null);
 
   // ----------------------------------------------------------------- step 4
 
@@ -404,7 +468,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   } else if (!sl) {
     step4 = <Note>Pick a service level first.</Note>;
   } else if (!to) {
-    step4 = <Note>Choose a delivery zone to price it.</Note>;
+    step4 = <Note>Choose or add a delivery zone to price it.</Note>;
   } else if (zoneList.isPending) {
     step4 = <Note>Loading…</Note>;
   } else if (!zones.some((z) => z.id === to)) {
@@ -448,17 +512,6 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           {`${card.client.name} · ${card.zoneList.name} · ${card.validFrom.slice(0, 10)} → ${card.validTo.slice(0, 10)}`}
         </span>
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
-          <Button
-            variant="utility"
-            size="sm"
-            disabled={extrasCatalogue.isPending}
-            onClick={() => setHoursOpen(true)}
-          >
-            After-hours times
-          </Button>
-          <span className="min-w-0 font-mono text-[11px] text-muted-foreground">
-            {ownHours ? 'This customer' : 'Standard'}: {hoursText}
-          </span>
           <Button variant="ghost" size="sm" onClick={() => leave(`/finance/rate-cards/${cardId}/test`)}>
             Test price
           </Button>
@@ -476,9 +529,36 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           title="Service level"
           footer={
             <>
-              <AddRow label="Add a service level" options={addableLevels} onPick={(id) => pickCell({ sl: id })} />
+              <p className="text-[11px] text-muted-foreground">
+                Pick an existing service level or create a new one.
+              </p>
+              {creatingLevel ? (
+                <InlineCreate
+                  title="New service level"
+                  nameLabel="New service level name"
+                  pending={createLevel.isPending}
+                  error={createLevel.isError ? errorText(createLevel.error) : null}
+                  onSubmit={({ name }) => createLevel.mutate(name)}
+                  onCancel={() => {
+                    createLevel.reset();
+                    setCreatingLevel(false);
+                  }}
+                />
+              ) : (
+                <AddRow
+                  label="Add a service level"
+                  options={addableLevels}
+                  disabled={levelCatalogue.isPending}
+                  onPick={(id) => pickCell({ sl: id })}
+                  createLabel="+ Create a new service level…"
+                  onCreate={() => {
+                    createLevel.reset();
+                    setCreatingLevel(true);
+                  }}
+                />
+              )}
               <TextLink onClick={() => leave('/finance/service-levels')}>
-                Edit or add service levels →
+                Manage service levels →
               </TextLink>
             </>
           }
@@ -489,17 +569,13 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
             <Note>No service levels on this card yet. Add one below to start pricing.</Note>
           ) : (
             levels.map((l) => {
-              const unsaved = l.count === 0;
+              const unsaved = l.count === 0 && l.services.length === 0;
               return (
                 <Row
                   key={l.id}
                   label={l.name}
                   selected={l.id === sl}
-                  meta={
-                    unsaved
-                      ? 'Add a zone price to keep it'
-                      : `${l.count} zone${l.count === 1 ? '' : 's'} priced`
-                  }
+                  meta={`${l.count} zone${l.count === 1 ? '' : 's'} priced`}
                   badges={unsaved ? <Badge tone="warning">Not saved</Badge> : undefined}
                   onClick={() => pickCell({ sl: l.id })}
                   actions={
@@ -507,10 +583,9 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={unsaved}
-                        onClick={() => setExtrasFor({ id: l.id, name: l.name })}
+                        onClick={() => setServicesFor({ id: l.id, name: l.name })}
                       >
-                        Extras
+                        Additional Services
                       </Button>
                       <button
                         type="button"
@@ -522,6 +597,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                       </button>
                     </>
                   }
+                  details={<LevelServicesSummary levelName={l.name} services={l.services} />}
                 />
               );
             })
@@ -569,9 +645,14 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           n={3}
           title="Delivery zone"
           footer={
-            <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
-              Edit zones in {card.zoneList.name} →
-            </TextLink>
+            <>
+              {sl && zoneList.isSuccess && (
+                <AddRow label="Add a zone" options={addableZones} onPick={(id) => pickCell({ to: id })} />
+              )}
+              <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
+                Edit zones in {card.zoneList.name} →
+              </TextLink>
+            </>
           }
         >
           {!sl ? (
@@ -592,8 +673,10 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                 Open the zone list →
               </TextLink>
             </Note>
+          ) : levelZones.length === 0 ? (
+            <Note>No zones priced for {levelName(sl)} yet — add a zone to start.</Note>
           ) : (
-            zones.map((z) => {
+            levelZones.map((z) => {
               const r = rateFor(sl, z.id);
               const unsavedHere = draftDirty && draft?.sl === sl && draft?.to === z.id;
               return (
@@ -602,7 +685,13 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                   label={z.name}
                   selected={z.id === to}
                   meta={r ? `Base ${money(Number(r.baseRate))}` : 'Not priced'}
-                  badges={unsavedHere ? <Badge tone="warning">Unsaved</Badge> : undefined}
+                  badges={
+                    !r ? (
+                      <Badge tone="warning">Not saved</Badge>
+                    ) : unsavedHere ? (
+                      <Badge tone="warning">Unsaved</Badge>
+                    ) : undefined
+                  }
                   onClick={() => pickCell({ to: z.id })}
                 />
               );
@@ -672,8 +761,8 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
         >
           <p>
             Its <b className="text-foreground">{removingLevel.count}</b> zone price
-            {removingLevel.count === 1 ? '' : 's'} and its extra prices will be deleted. The service
-            level itself stays in the catalogue and on other cards.
+            {removingLevel.count === 1 ? '' : 's'} and its additional services will be deleted. The
+            service level itself stays in the catalogue and on other cards.
           </p>
           {draftDirty && draft?.sl === removingLevel.id && (
             <p>Your unsaved changes for this level will be discarded too.</p>
@@ -681,25 +770,15 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
         </ConfirmModal>
       )}
 
-      {extrasFor && (
-        <ExtrasDialog
-          key={extrasFor.id}
+      {/* onSaved keeps the level listed even if its last service was just removed. */}
+      {servicesFor && (
+        <AdditionalServicesDialog
+          key={servicesFor.id}
           cardId={cardId}
-          level={extrasFor}
-          onClose={() => setExtrasFor(null)}
-          onManage={() => {
-            setExtrasFor(null);
-            leave('/finance/additional-services');
-          }}
-        />
-      )}
-
-      {hoursOpen && (
-        <AfterHoursDialog
-          cardId={cardId}
-          own={ownHours}
-          standard={standardHours}
-          onClose={() => setHoursOpen(false)}
+          level={servicesFor}
+          saved={servicesByLevel.get(servicesFor.id) ?? []}
+          onClose={() => setServicesFor(null)}
+          onSaved={() => keepLevel(servicesFor.id)}
         />
       )}
     </div>

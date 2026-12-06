@@ -1011,15 +1011,17 @@ export const api = {
     del<void>(`/api/rate-cards/${id}/rates/${rateId}`),
 
   /**
-   * Extras, priced per service level. The PUT replaces that level's whole price
-   * list and returns it; removing a level drops its extras and its route rates.
+   * Additional services, added per service level. `listCardServices` is the catalogue as one
+   * level sees it. The PUT replaces that level's whole list of added services
+   * (empty removes all) and returns what is now added; removing a level drops
+   * its additional services and its route rates.
    */
   listCardServices: (cardId: string, serviceLevelId: string) =>
     get<CardServiceDto[]>(
       `/api/rate-cards/${cardId}/services?serviceLevelId=${encodeURIComponent(serviceLevelId)}`,
     ),
   putCardServices: (cardId: string, payload: PutCardServicesPayload) =>
-    put<CardServiceDto[]>(`/api/rate-cards/${cardId}/services`, payload),
+    put<CardLevelServiceDto[]>(`/api/rate-cards/${cardId}/services`, payload),
   removeCardServiceLevel: (cardId: string, serviceLevelId: string) =>
     del<void>(`/api/rate-cards/${cardId}/service-levels/${serviceLevelId}`),
 
@@ -1403,12 +1405,36 @@ export interface CardServiceDto {
 }
 
 /**
- * One service level's extras, replaced wholesale. `rate: null` means "no
- * override — charge the catalogue price".
+ * One additional service added to one service level on a rate card. Only
+ * services added here are charged on that level.
+ */
+export interface CardLevelServiceDto {
+  id: string;
+  serviceLevelId: string;
+  additionalService: {
+    id: string;
+    name: string;
+    trigger: ServiceTriggerDto;
+    defaultRate: number | null;
+    /** The standard after-hours times. */
+    hours: AfterHoursDto;
+  };
+  rate: number;
+  /**
+   * This level's own after-hours times — only on the After Hour Charge.
+   * Null means the standard times apply.
+   */
+  hours: AfterHoursDto | null;
+}
+
+/**
+ * One service level's added services, replaced wholesale: anything not listed
+ * is removed, and an empty array removes them all. `hours` is only meaningful
+ * on the After Hour Charge; null or omitted means the standard times.
  */
 export interface PutCardServicesPayload {
   serviceLevelId: string;
-  prices: Array<{ additionalServiceId: string; rate: number | null }>;
+  services: Array<{ additionalServiceId: string; rate: number; hours?: AfterHoursDto | null }>;
 }
 
 export interface FreightItemDto {
@@ -1798,13 +1824,8 @@ export interface RateCardDto {
   currency: string;
   active: boolean;
   memo: string | null;
-  /** A percentage, 50 meaning 50%. Charged on the base price, never on extras. */
+  /** A percentage, 50 meaning 50%. Charged on the base price, never on additional services. */
   levyPct: number;
-  /**
-   * This customer's after-hours ranges. A null pair (and `weekendAllDay` false)
-   * means "use the standard after-hours times" from the After hours service.
-   */
-  hours: AfterHoursDto;
   rateCount: number;
   createdAt: string;
   updatedAt: string;
@@ -1883,6 +1904,8 @@ export interface QuotePayload {
 
 export interface RateCardDetailDto extends RateCardDto {
   rates: RouteRateDto[];
+  /** Every additional service added to a service level on this card. */
+  services: CardLevelServiceDto[];
 }
 
 export interface CreateRateCardPayload {
@@ -1904,8 +1927,6 @@ export interface UpdateRateCardPayload {
   memo?: string | null;
   active?: boolean;
   levyPct?: number;
-  /** Replaced wholesale; a null range (or null) falls back to the standard after-hours times. */
-  hours?: AfterHoursDto | null;
 }
 
 export interface PutRouteRatePayload {
