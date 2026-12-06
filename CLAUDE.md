@@ -131,6 +131,15 @@ Its default marker icon breaks under the bundler, so **always `L.divIcon`**. Bey
 - **jsdom performs no layout**, so `clientWidth` is 0 and the measurement gate never opens. Tests that
   mount a map shim it deliberately rather than weakening the gate. They must also mock every react-leaflet
   component in use — a missing `Polyline` or `Tooltip` renders as undefined and fails the whole file.
+- **Realtime timestamps from a `timestamp` column carry no offset.** The `dispatch:drivers` trigger sends
+  `recordedAt` as `2026-12-06T16:34:48.123`; `Date.parse` reads that as the *browser's* local time.
+  East of UTC every live fix looked hours old and the out-of-order guard dropped it, freezing the
+  driver dot until a reload. `utcIso` (`lib/driverRealtime.ts`) pins it to UTC at the boundary — do
+  the same for any other payload built from a `DateTime` column.
+- **Never pair `refetchInterval` with `setQueryData` pushes on the same query.** TanStack restarts the
+  interval on every cache write, so a steady push stream starves the safety poll forever. The driver
+  positions hook runs its 30 s floor on a plain `setInterval` + `refetchQueries`, and a rejected
+  push writes nothing (`useDriverPositions.test.tsx` pins both).
 
 ---
 

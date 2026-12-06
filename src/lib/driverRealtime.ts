@@ -50,6 +50,24 @@ interface DriverHandlers {
   onSubscribed: () => void;
 }
 
+/**
+ * Pin a live fix's time to UTC.
+ *
+ * The trigger copies `recordedAt` straight out of a `timestamp without time
+ * zone` column, so it arrives as "2026-12-06T16:34:48.123" — UTC by
+ * convention, but with no offset. `Date.parse` reads an offset-less date-time
+ * as the BROWSER's local time: east of Greenwich every live fix looked hours
+ * older than the REST copy and the out-of-order guard threw all of them away
+ * (west of it they looked hours in the future). The REST endpoint already says
+ * "Z", so normalising here, at the boundary, makes both sources comparable.
+ */
+export function utcIso(ts: string): string {
+  const s = ts.includes('T') ? ts : ts.replace(' ', 'T');
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s) ? s : `${s}Z`;
+  const ms = Date.parse(zoned);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : ts;
+}
+
 /** Module-level, so a second call while one is live cannot double-join. */
 let channel: RealtimeChannel | null = null;
 
@@ -70,8 +88,13 @@ export function subscribeToDriverPositions(handlers: DriverHandlers): () => void
         const p = (envelope as { payload?: DriverPositionEvent }).payload;
         // A payload with no coordinate is not a position; drop it rather than
         // letting NaN reach Leaflet, which throws on setLatLng.
-        if (p?.driverId && Number.isFinite(p.lat) && Number.isFinite(p.lng)) {
-          handlers.onPosition(p);
+        if (
+          p?.driverId &&
+          Number.isFinite(p.lat) &&
+          Number.isFinite(p.lng) &&
+          typeof p.recordedAt === 'string'
+        ) {
+          handlers.onPosition({ ...p, recordedAt: utcIso(p.recordedAt) });
         }
       })
       .subscribe((status) => {

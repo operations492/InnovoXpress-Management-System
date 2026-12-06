@@ -24,6 +24,9 @@ export const DRIVER_POSITIONS_KEY = ['drivers', 'positions'] as const;
  */
 export const POSITION_LIVE_SECONDS = 120;
 
+/** How often the floor poll re-reads every position (see below). */
+const POSITIONS_POLL_MS = 30_000;
+
 export function useDriverPositions(enabled: boolean) {
   const qc = useQueryClient();
 
@@ -32,14 +35,32 @@ export function useDriverPositions(enabled: boolean) {
     queryFn: () => api.driverLatest().then((r) => r.data),
     enabled,
     staleTime: 15_000,
-    /*
-     * A floor, not the mechanism. Positions normally arrive over the
-     * `dispatch:drivers` push feed; this catches a dropped socket and the
-     * wall-mounted dispatch screen that never fires a focus event.
-     */
-    refetchInterval: enabled ? 30_000 : false,
-    refetchIntervalInBackground: false,
   });
+
+  /*
+   * The 30s floor, run by hand rather than with `refetchInterval`.
+   *
+   * A floor, not the mechanism: positions normally arrive over the
+   * `dispatch:drivers` push feed; this catches a dropped socket, a lost
+   * broadcast, a driver who clocked off (the trigger stops announcing them) and
+   * the wall-mounted dispatch screen that never fires a focus event.
+   *
+   * Not `refetchInterval`, because TanStack restarts that timer on EVERY cache
+   * write (QueryObserver.onQueryUpdate → #updateTimers), and the pushes below
+   * write several times a second. With any driver pinging, the floor never
+   * reached 30s and never ran — a map whose pushes were being dropped froze
+   * until a full reload. A plain interval cannot be starved that way. Paused
+   * while the tab is hidden, as `refetchIntervalInBackground: false` was.
+   */
+  useEffect(() => {
+    if (!enabled) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void qc.refetchQueries({ queryKey: DRIVER_POSITIONS_KEY, type: 'active' });
+      }
+    }, POSITIONS_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [enabled, qc]);
 
   /*
    * Patch, do not invalidate.
@@ -54,31 +75,39 @@ export function useDriverPositions(enabled: boolean) {
 
     return subscribeToDriverPositions({
       onPosition: (p) => {
-        qc.setQueryData<DriverLatestDto[]>(DRIVER_POSITIONS_KEY, (prev) => {
-          const next: DriverLatestDto = {
-            driverId: p.driverId,
-            name: p.name,
-            lat: p.lat,
-            lng: p.lng,
-            accuracyM: p.accuracyM,
-            speedMps: p.speedMps,
-            headingDeg: p.headingDeg,
-            recordedAt: p.recordedAt,
-          };
-          if (!prev) return [next];
+        const next: DriverLatestDto = {
+          driverId: p.driverId,
+          name: p.name,
+          lat: p.lat,
+          lng: p.lng,
+          accuracyM: p.accuracyM,
+          speedMps: p.speedMps,
+          headingDeg: p.headingDeg,
+          recordedAt: p.recordedAt,
+        };
+        const prev = qc.getQueryData<DriverLatestDto[]>(DRIVER_POSITIONS_KEY);
+        if (!prev) {
+          qc.setQueryData<DriverLatestDto[]>(DRIVER_POSITIONS_KEY, [next]);
+          return;
+        }
 
-          const i = prev.findIndex((d) => d.driverId === p.driverId);
-          if (i === -1) return [...prev, next];
+        const i = prev.findIndex((d) => d.driverId === p.driverId);
+        if (i === -1) {
+          qc.setQueryData<DriverLatestDto[]>(DRIVER_POSITIONS_KEY, [...prev, next]);
+          return;
+        }
 
-          // Events can arrive out of order after a reconnect — a phone flushing
-          // a queued backlog replays old fixes. Dragging a pin backwards in time
-          // looks like the driver reversing down the street.
-          if (Date.parse(prev[i].recordedAt) > Date.parse(p.recordedAt)) return prev;
+        // Events can arrive out of order after a reconnect — a phone flushing
+        // a queued backlog replays old fixes. Dragging a pin backwards in time
+        // looks like the driver reversing down the street. A rejected fix
+        // writes NOTHING: even an unchanged setQueryData counts as an update
+        // to every observer, so skipping the write keeps a stream of stale
+        // fixes from looking like activity.
+        if (Date.parse(prev[i].recordedAt) > Date.parse(next.recordedAt)) return;
 
-          const copy = prev.slice();
-          copy[i] = next;
-          return copy;
-        });
+        const copy = prev.slice();
+        copy[i] = next;
+        qc.setQueryData<DriverLatestDto[]>(DRIVER_POSITIONS_KEY, copy);
       },
       // Fires on first join and on every reconnect, so the gap while the socket
       // was down is closed by a real fetch rather than assumed away.
