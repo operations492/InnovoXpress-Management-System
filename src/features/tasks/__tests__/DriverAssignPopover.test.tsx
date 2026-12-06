@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProviders } from '@/app/providers';
 import { queryClient } from '@/lib/queryClient';
@@ -291,6 +291,81 @@ describe('ranked mode', () => {
   it('says which pickup the ranking is measured against', async () => {
     open();
     expect(await screen.findByText(/ranked by drive time to Mississauga/i)).toBeInTheDocument();
+  });
+});
+
+describe('the ranking is a snapshot', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Every `/nearest-drivers` request made so far. */
+  const nearestCalls = () =>
+    (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.includes('/nearest-drivers'));
+
+  /** Driver rows in display order, by their text. */
+  const driverRowTexts = () =>
+    screen
+      .getAllByRole('button')
+      .map((b) => b.textContent ?? '')
+      .filter((t) => /Ahmed|Sheikh|Raza|Abideen/.test(t));
+
+  it('takes one snapshot and does not poll', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open();
+    await screen.findByRole('button', { name: /Bilal Ahmed/i });
+
+    // Well past the old 15 s interval, twice over. Every poll used to be a new,
+    // billed routing request while a driver was moving.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40_000);
+    });
+
+    expect(nearestCalls()).toHaveLength(1);
+  });
+
+  it('shows the snapshot age', async () => {
+    open();
+    await screen.findByRole('button', { name: /Bilal Ahmed/i });
+
+    expect(await screen.findByText(/as of just now/i)).toBeInTheDocument();
+  });
+
+  it('Refresh re-fetches and keeps the original order', async () => {
+    // The first snapshot ranks Bilal ahead of Hamza; the second, after Refresh,
+    // measures Hamza as closer.
+    let replies = 0;
+    nearestReply = () =>
+      ++replies === 1
+        ? json({ data: [near(), FAR, SILENT], meta: META })
+        : json({
+            data: [{ ...FAR, durationS: 300 }, near({ durationS: 1200 }), SILENT],
+            meta: META,
+          });
+
+    open();
+    const first = await screen.findByRole('button', { name: /Bilal Ahmed/i });
+    expect(within(first).getByText('8 min')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /^Refresh$/ }));
+
+    // The new values land in place…
+    await waitFor(() =>
+      expect(within(rowFor('Hamza Sheikh')).getByText('5 min')).toBeInTheDocument(),
+    );
+    expect(within(rowFor('Bilal Ahmed')).getByText('20 min')).toBeInTheDocument();
+    expect(nearestCalls()).toHaveLength(2);
+
+    // …but the rows do not re-sort under the operator's cursor.
+    const names = driverRowTexts();
+    expect(names[0]).toMatch(/Bilal Ahmed/);
+    expect(names[1]).toMatch(/Hamza Sheikh/);
+
+    // The badge numbers follow the list as displayed, not the server's new rank.
+    expect(within(rowFor('Bilal Ahmed')).getByText('1')).toBeInTheDocument();
+    expect(within(rowFor('Hamza Sheikh')).getByText('2')).toBeInTheDocument();
   });
 });
 

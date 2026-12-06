@@ -976,9 +976,6 @@ export const api = {
     patch<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}`, body),
   repriceInvoiceLine: (id: string, lineId: string) =>
     post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/reprice`),
-  /** Bill a job's waiting at its pickup or drop-off. Re-prices it if it is on a draft invoice. */
-  setWaitBasis: (consignmentId: string, waitBasis: WaitBasisDto) =>
-    put<SetWaitBasisResultDto>(`/api/invoices/jobs/${consignmentId}/wait-basis`, { waitBasis }),
 
   invoicePdf: (id: string) => getBlob(`/api/invoices/${id}/invoice.pdf`),
 
@@ -1001,13 +998,9 @@ export const api = {
   quoteRateCard: (id: string, body: QuotePayload) =>
     post<RateCardQuoteDto>(`/api/rate-cards/${id}/quote`, body),
 
-  listRouteRates: (
-    id: string,
-    params: { serviceLevelId?: string; freightItemId?: string } = {},
-  ) => {
+  listRouteRates: (id: string, params: { serviceLevelId?: string } = {}) => {
     const q = new URLSearchParams();
     if (params.serviceLevelId) q.set('serviceLevelId', params.serviceLevelId);
-    if (params.freightItemId) q.set('freightItemId', params.freightItemId);
     const qs = q.toString();
     return get<RouteRateDto[]>(`/api/rate-cards/${id}/rates${qs ? `?${qs}` : ''}`);
   },
@@ -1017,12 +1010,18 @@ export const api = {
   deleteRouteRate: (id: string, rateId: string) =>
     del<void>(`/api/rate-cards/${id}/rates/${rateId}`),
 
-  /** Accessorials. Every write returns the whole list, which the dialog renders. */
-  listCardServices: (id: string) => get<CardServiceDto[]>(`/api/rate-cards/${id}/services`),
-  putCardService: (id: string, body: PutCardServicePayload) =>
-    put<CardServiceDto[]>(`/api/rate-cards/${id}/services`, body),
-  resetCardService: (id: string, serviceId: string) =>
-    del<CardServiceDto[]>(`/api/rate-cards/${id}/services/${serviceId}`),
+  /**
+   * Extras, priced per service level. The PUT replaces that level's whole price
+   * list and returns it; removing a level drops its extras and its route rates.
+   */
+  listCardServices: (cardId: string, serviceLevelId: string) =>
+    get<CardServiceDto[]>(
+      `/api/rate-cards/${cardId}/services?serviceLevelId=${encodeURIComponent(serviceLevelId)}`,
+    ),
+  putCardServices: (cardId: string, payload: PutCardServicesPayload) =>
+    put<CardServiceDto[]>(`/api/rate-cards/${cardId}/services`, payload),
+  removeCardServiceLevel: (cardId: string, serviceLevelId: string) =>
+    del<void>(`/api/rate-cards/${cardId}/service-levels/${serviceLevelId}`),
 
   listAdditionalServices: (params: { includeInactive?: boolean } = {}) =>
     get<AdditionalServiceDto[]>(`/api/additional-services${params.includeInactive ? '?includeInactive=true' : ''}`),
@@ -1346,12 +1345,18 @@ export const api = {
  */
 export type ServiceTriggerDto = 'MANUAL' | 'AFTER_HOURS';
 
-/** Ordinary working hours as "HH:MM". A window is both ends or neither. */
-export interface ServiceHoursDto {
+/**
+ * The AFTER-HOURS range itself, as "HH:MM" — the times the charge applies, not
+ * working hours. A range may cross midnight (22:00–08:00): its start is after
+ * hours, its end is not. Each range is both ends or neither. `weekendAllDay`
+ * makes all of Saturday and Sunday after hours, and the weekend range is then empty.
+ */
+export interface AfterHoursDto {
   weekdayFrom: string | null;
   weekdayTo: string | null;
   weekendFrom: string | null;
   weekendTo: string | null;
+  weekendAllDay: boolean;
 }
 
 export interface AdditionalServiceDto {
@@ -1362,8 +1367,8 @@ export interface AdditionalServiceDto {
   /** What the charge is normally worth. Null means it must be priced per card. */
   defaultRate: number | null;
   trigger: ServiceTriggerDto;
-  /** Always present; every field is null on a charge an operator ticks. */
-  hours: ServiceHoursDto;
+  /** Always present; every field is null/false on a charge an operator ticks. */
+  hours: AfterHoursDto;
   createdAt: string;
   updatedAt: string;
 }
@@ -1377,8 +1382,8 @@ export interface UpdateAdditionalServicePayload {
   sortOrder?: number;
   active?: boolean;
   defaultRate?: number | null;
-  /** Rejected on a MANUAL charge; null clears both windows. */
-  hours?: ServiceHoursDto | null;
+  /** Rejected on a MANUAL charge; null clears both ranges. */
+  hours?: AfterHoursDto | null;
 }
 
 /**
@@ -1397,10 +1402,13 @@ export interface CardServiceDto {
   effective: { rate: number | null };
 }
 
-/** Sending `rate: null` removes the override and restores the default. */
-export interface PutCardServicePayload {
-  additionalServiceId: string;
-  rate?: number | null;
+/**
+ * One service level's extras, replaced wholesale. `rate: null` means "no
+ * override — charge the catalogue price".
+ */
+export interface PutCardServicesPayload {
+  serviceLevelId: string;
+  prices: Array<{ additionalServiceId: string; rate: number | null }>;
 }
 
 export interface FreightItemDto {
@@ -1576,16 +1584,6 @@ export interface InvoicedPartyDto {
   postcode: string | null;
 }
 
-/** Which stop a job's waiting time is billed at. Drop-off is the default. */
-export type WaitBasisDto = 'PICKUP' | 'DELIVERY';
-
-export interface SetWaitBasisResultDto {
-  consignmentId: string;
-  waitBasis: WaitBasisDto;
-  /** The re-priced invoice when the job is on one; null when it is not yet invoiced. */
-  invoice: InvoiceDetailDto | null;
-}
-
 export interface InvoiceLineDto {
   id: string;
   consignment: {
@@ -1595,7 +1593,6 @@ export interface InvoiceLineDto {
     status: string;
     deliveredAt: string | null;
     pickedUpAt: string | null;
-    waitBasis: WaitBasisDto;
     date: string;
     sender: InvoicedPartyDto;
     receiver: InvoicedPartyDto;
@@ -1606,11 +1603,15 @@ export interface InvoiceLineDto {
   rateCardId: string | null;
   levyPct: number;
   distanceKm: number | null;
-  /** The billed wait (at the stop `consignment.waitBasis` names), frozen on the line. */
+  /** Pickup + delivery wait combined, frozen on the line. */
   waitMinutes: number | null;
-  /** Both stops' waits, live, so the switch shows what each choice would bill. */
+  /** Each stop's share of `waitMinutes`. */
   pickupWaitMinutes: number | null;
   deliveryWaitMinutes: number | null;
+  /** The card's free allowance against the combined wait. */
+  freeWaitMinutes: number | null;
+  /** What was billed: combined wait minus the free allowance, never below zero. */
+  chargedWaitMinutes: number | null;
   baseAmount: number;
   serviceAmount: number;
   levyAmount: number;
@@ -1705,12 +1706,14 @@ export interface InvoiceableJobDto {
   receiverCity: string;
   qty: number;
   weightLb: number;
-  waitBasis: WaitBasisDto;
   pickupWaitMinutes: number | null;
   deliveryWaitMinutes: number | null;
   levyPct: number;
   distanceKm: number | null;
+  /** Pickup + delivery wait combined. */
   waitMinutes: number | null;
+  freeWaitMinutes: number | null;
+  chargedWaitMinutes: number | null;
   baseAmount: number;
   serviceAmount: number;
   levyAmount: number;
@@ -1731,7 +1734,6 @@ export type InvoiceCandidateDto = Pick<
   | 'receiverCity'
   | 'qty'
   | 'weightLb'
-  | 'waitBasis'
   | 'pickupWaitMinutes'
   | 'deliveryWaitMinutes'
 >;
@@ -1798,8 +1800,11 @@ export interface RateCardDto {
   memo: string | null;
   /** A percentage, 50 meaning 50%. Charged on the base price, never on extras. */
   levyPct: number;
-  /** This customer's After hours windows. A null pair uses the service's own hours. */
-  hours: ServiceHoursDto;
+  /**
+   * This customer's after-hours ranges. A null pair (and `weekendAllDay` false)
+   * means "use the standard after-hours times" from the After hours service.
+   */
+  hours: AfterHoursDto;
   rateCount: number;
   createdAt: string;
   updatedAt: string;
@@ -1809,7 +1814,6 @@ export interface RateCardDto {
 export interface RouteRateDto {
   id: string;
   serviceLevel: { id: string; name: string };
-  freightItem: { id: string; name: string };
   toZone: { id: string; name: string };
   baseRate: number;
   freeKm: number;
@@ -1857,7 +1861,6 @@ export interface RateCardQuoteDto {
     currency: string;
   };
   serviceLevel: { id: string; name: string };
-  freightItem: { id: string; name: string };
   from: QuoteZoneDto | null;
   to: QuoteZoneDto | null;
   rate: RouteRateDto | null;
@@ -1870,8 +1873,8 @@ export interface QuotePayload {
   pickupPostalCode?: string;
   deliveryPostalCode: string;
   serviceLevelId: string;
-  freightItemId: string;
   distanceKm?: number;
+  /** Pickup + delivery waiting combined. */
   waitMinutes?: number;
   additionalServiceIds?: string[];
   /** Which day to judge the card's window against. Defaults to today. */
@@ -1901,13 +1904,12 @@ export interface UpdateRateCardPayload {
   memo?: string | null;
   active?: boolean;
   levyPct?: number;
-  /** Replaced wholesale; a null window (or null) falls back to the standard hours. */
-  hours?: ServiceHoursDto | null;
+  /** Replaced wholesale; a null range (or null) falls back to the standard after-hours times. */
+  hours?: AfterHoursDto | null;
 }
 
 export interface PutRouteRatePayload {
   serviceLevelId: string;
-  freightItemId: string;
   toZoneId: string;
   baseRate?: number;
   freeKm?: number;

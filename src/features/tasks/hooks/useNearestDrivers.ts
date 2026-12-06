@@ -1,27 +1,47 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import type { NearestDriverDto, NearestDriversResponse } from '@/lib/api';
 
 /**
- * Drivers ranked by driving time to one order's pickup.
+ * Drivers ranked by driving time to one order's pickup — taken as a SNAPSHOT.
  *
- * Polls rather than subscribes, for the same reason `useDriverLocation` does: a
- * Realtime subscription on `driver_locations` needs an RLS policy, and RLS is
- * deliberately enabled with zero policies on every table.
+ * Each opening of the assign picker measures once. Nothing refreshes that answer
+ * by itself afterwards — no interval, no refetch on window focus or reconnect —
+ * and the picker shows how old it is beside a Refresh button, so every new
+ * measurement is one the operator asked for.
  *
- * The interval is 15s, not the trail's 5s, and that is a deliberate difference.
- * Each call runs an OSRM matrix, and a car covers ~70m in five seconds — which
- * cannot change which driver an operator picks. Refreshing faster would burn work
- * to move a number nobody is watching.
+ * This used to poll every 15s, and that was wrong three ways:
+ *  - the driver pins jumped about on the map while the operator was reading it;
+ *  - the list could re-rank under the cursor, so a click aimed at one driver
+ *    landed on another;
+ *  - every poll while a driver was moving was a new, billed Google Routes
+ *    request. The server's matrix cache is keyed on exact coordinates, and a
+ *    moving driver never repeats one, so polling never hit that cache.
+ *
+ * "One snapshot per opening" has to hold however the picker is mounted. Mounted
+ * fresh for each opening, `refetchOnMount: 'always'` measures again. Kept mounted
+ * and merely disabled while closed, no mount option ever fires — and with
+ * `staleTime: Infinity`, re-enabling would quietly show the last opening's answer
+ * as if it were new — so closing forgets the snapshot (below).
+ *
+ * Row ORDER is not decided here: rows come back in the server's rank order, and
+ * the picker freezes the order it first showed for the length of one opening.
  */
 
-const POLL_MS = 15_000;
+const NO_ROWS: NearestDriverDto[] = [];
 
 export interface NearestDriversResult {
+  /** In the server's rank order. Display order is the picker's business. */
   rows: NearestDriverDto[];
   meta: NearestDriversResponse['meta'] | null;
   isLoading: boolean;
+  /** Any measurement in flight, including one the operator asked for. */
+  isFetching: boolean;
+  /** When the snapshot on screen was measured (epoch ms); 0 before the first. */
+  dataUpdatedAt: number;
+  /** Take a new snapshot — the only way one is taken once the picker is open. */
+  refetch: () => Promise<unknown>;
   /** 409 when the pickup was never pinned — a real state, not a failure. */
   unmappable: boolean;
   error: Error | null;
@@ -32,6 +52,7 @@ export function useNearestDrivers(
   enabled: boolean,
 ): NearestDriversResult {
   const on = enabled && !!consignmentId;
+  const queryClient = useQueryClient();
 
   const query = useQuery({
     // Nested under ['consignments'] so TasksProvider.invalidateAll() reaches it:
@@ -39,61 +60,46 @@ export function useNearestDrivers(
     queryKey: ['consignments', 'nearest-drivers', consignmentId],
     queryFn: () => api.nearestDrivers(consignmentId as string),
     enabled: on,
-    staleTime: 0,
-    refetchInterval: on ? POLL_MS : false,
+    // A snapshot: never stale by age, never refreshed behind the operator's back.
+    staleTime: Infinity,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     // A 409 (no pickup coordinates) will never succeed on retry.
     retry: false,
   });
 
   /*
-   * Freeze the row ORDER for as long as the picker is open.
+   * Closing the picker (or switching order, or unmounting) forgets the snapshot,
+   * so the next opening measures afresh and shows "Measuring…" rather than an old
+   * answer dressed as a new one. Removing a query never fetches.
    *
-   * The numbers must stay live, but re-sorting under the operator's cursor is how
-   * you assign the wrong driver: they reach for the top row, a poll lands, two
-   * drivers swap, and the click lands on the other one. So the first successful
-   * response fixes the order; later polls update every value in place, and any
-   * driver who appears mid-session is appended rather than inserted.
-   *
-   * Reset on close and whenever the order changes, so reopening always re-ranks.
+   * Deferred, and only for a query nobody is showing by then: React StrictMode
+   * unmounts and remounts at once in development, and that must not throw away a
+   * measurement already on its way — nor may closing one picker pull the answer
+   * out from under another still open on the same order.
    */
-  const orderRef = useRef<string[]>([]);
-
   useEffect(() => {
-    if (!on) orderRef.current = [];
-  }, [on, consignmentId]);
-
-  const rows = useMemo(() => {
-    const incoming = query.data?.data ?? [];
-    if (incoming.length === 0) return incoming;
-
-    if (orderRef.current.length === 0) {
-      orderRef.current = incoming.map((d) => d.driverId);
-      return incoming;
-    }
-
-    const rank = new Map(orderRef.current.map((id, i) => [id, i]));
-    const sorted = [...incoming].sort(
-      (a, b) =>
-        (rank.get(a.driverId) ?? Number.MAX_SAFE_INTEGER) -
-        (rank.get(b.driverId) ?? Number.MAX_SAFE_INTEGER),
-    );
-
-    // Remember anyone new, so they keep their appended place on the next poll
-    // instead of jumping around.
-    for (const d of sorted) {
-      if (!rank.has(d.driverId)) orderRef.current.push(d.driverId);
-    }
-    return sorted;
-  }, [query.data]);
+    if (!on) return;
+    const queryKey = ['consignments', 'nearest-drivers', consignmentId];
+    return () => {
+      setTimeout(() => {
+        queryClient.removeQueries({ queryKey, exact: true, type: 'inactive' });
+      }, 0);
+    };
+  }, [on, consignmentId, queryClient]);
 
   // A 409 means the pickup was never pinned. That is a state to explain, not an
   // error to report, so it is separated from genuine failures here.
   const unmappable = query.error instanceof ApiError && query.error.status === 409;
 
   return {
-    rows,
+    rows: query.data?.data ?? NO_ROWS,
     meta: query.data?.meta ?? null,
     isLoading: on && query.isPending,
+    isFetching: query.isFetching,
+    dataUpdatedAt: query.dataUpdatedAt,
+    refetch: query.refetch,
     unmappable,
     error: unmappable ? null : ((query.error as Error | null) ?? null),
   };

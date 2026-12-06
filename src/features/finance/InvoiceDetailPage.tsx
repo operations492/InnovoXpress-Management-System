@@ -10,8 +10,7 @@ import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
 import { BillToModal } from './components/BillToModal';
 import { useJobPricing } from './hooks/useJobPricing';
-import { useSetWaitBasis } from './hooks/useSetWaitBasis';
-import { WaitBasisSwitch } from './components/WaitBasisSwitch';
+import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
 
 /*
  * One invoice: its header, the jobs on it, and the money of whichever job is
@@ -129,21 +128,6 @@ export function InvoiceDetailPage() {
     onError: failed,
   });
 
-  // On the invoice: the server re-prices the line and returns the invoice.
-  const waitBasis = useMutation({
-    mutationFn: (v: { consignmentId: string; basis: 'PICKUP' | 'DELIVERY' }) =>
-      api.setWaitBasis(v.consignmentId, v.basis),
-    onSuccess: (r) => {
-      if (r.invoice) {
-        landed(
-          r.invoice,
-          r.waitBasis === 'PICKUP' ? 'Waiting now billed at pickup' : 'Waiting now billed at drop-off',
-        );
-      }
-    },
-    onError: failed,
-  });
-
   const removeLine = useMutation({
     mutationFn: (lineId: string) => api.removeInvoiceLine(invoiceId, lineId),
     onSuccess: (r) => landed(r, 'Job removed and returned to the pool'),
@@ -182,11 +166,7 @@ export function InvoiceDetailPage() {
   });
 
   const busy =
-    editLine.isPending ||
-    reprice.isPending ||
-    removeLine.isPending ||
-    setStatus.isPending ||
-    waitBasis.isPending;
+    editLine.isPending || reprice.isPending || removeLine.isPending || setStatus.isPending;
 
   if (invoice.isPending) {
     return <p className="p-4 text-[12px] text-muted-foreground sm:p-6">Loading…</p>;
@@ -494,9 +474,6 @@ export function InvoiceDetailPage() {
                 canRemove={open}
                 onSave={(body) => editLine.mutate({ lineId: line.id, body })}
                 onReprice={() => reprice.mutate(line.id)}
-                onWaitBasis={(basis) =>
-                  waitBasis.mutate({ consignmentId: line.consignment.id, basis })
-                }
                 onRemove={() => removeLine.mutate(line.id)}
               />
             ) : (
@@ -812,7 +789,6 @@ function AddJobsModal({
   // Listing is free; pricing a job is a paid lookup, so only ticked jobs are
   // priced — at this invoice's own tax rate.
   const pricing = useJobPricing({ clientId, invoiceId, picked, setPicked, enabled: open });
-  const setWait = useSetWaitBasis(pricing.forget);
   const resetPricing = pricing.reset;
 
   // A clean start on every opening. The modal stays mounted, so last time's
@@ -1042,18 +1018,28 @@ function AddJobsModal({
                           {priced.warnings.join(' · ')}
                         </span>
                       ) : null}
-                      <WaitBasisSwitch
-                        className="mt-0.5"
-                        value={
-                          setWait.isPending && setWait.variables?.id === id
-                            ? setWait.variables.basis
-                            : j.waitBasis
-                        }
-                        pickupMinutes={j.pickupWaitMinutes}
-                        deliveryMinutes={j.deliveryWaitMinutes}
-                        disabled={gone || setWait.isPending}
-                        onChange={(basis) => setWait.mutate({ id, basis })}
-                      />
+                      {/* Once priced, the server's figures; until then the two
+                          stops as listed, with free and charged left off. */}
+                      {priced?.ok ? (
+                        <WaitBreakdown
+                          className="mt-0.5"
+                          pickupMinutes={priced.pickupWaitMinutes}
+                          deliveryMinutes={priced.deliveryWaitMinutes}
+                          totalMinutes={priced.waitMinutes}
+                          freeMinutes={priced.freeWaitMinutes}
+                          chargedMinutes={priced.chargedWaitMinutes}
+                        />
+                      ) : (
+                        <WaitBreakdown
+                          className="mt-0.5"
+                          priced={false}
+                          pickupMinutes={j.pickupWaitMinutes}
+                          deliveryMinutes={j.deliveryWaitMinutes}
+                          totalMinutes={combinedWait(j.pickupWaitMinutes, j.deliveryWaitMinutes)}
+                          freeMinutes={null}
+                          chargedMinutes={null}
+                        />
+                      )}
                     </span>
                     <span className="text-right font-mono">
                       {gone ? (

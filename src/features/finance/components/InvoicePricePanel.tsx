@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Icon, Input } from '@/ui';
-import { WaitBasisSwitch } from './WaitBasisSwitch';
+import { WaitBreakdown } from './WaitBreakdown';
 import { cn } from '@/lib/utils';
 import { zonedParts } from '@/domain/businessTime';
 import type {
@@ -8,7 +8,6 @@ import type {
   InvoiceLineDto,
   InvoicePriceLineDto,
   PriceLineKindDto,
-  WaitBasisDto,
 } from '@/lib/api';
 
 /*
@@ -88,8 +87,6 @@ export interface InvoicePricePanelProps {
   busy: boolean;
   onSave: (body: EditInvoiceLinePayload) => void;
   onReprice: () => void;
-  /** Bill this job's waiting at its pickup or drop-off; the server re-prices the line. */
-  onWaitBasis: (basis: WaitBasisDto) => void;
   onRemove: () => void;
   /** Absent when the invoice is closed — jobs may not leave a closed invoice. */
   canRemove: boolean;
@@ -101,7 +98,6 @@ export function InvoicePricePanel({
   busy,
   onSave,
   onReprice,
-  onWaitBasis,
   onRemove,
   canRemove,
 }: InvoicePricePanelProps) {
@@ -434,32 +430,17 @@ export function InvoicePricePanel({
           <Fact label="Picked up" value={stamp(line.consignment.pickedUpAt)} />
           <Fact label="Delivered" value={stamp(line.consignment.deliveredAt)} />
           <Fact label="Distance" value={line.distanceKm == null ? '—' : `${line.distanceKm} km`} />
-          <Fact
-            label="Waiting billed"
-            value={line.waitMinutes == null ? '—' : `${line.waitMinutes} min`}
-          />
         </dl>
 
-        <WaitBasisSwitch
+        {/* Pickup and delivery waits are billed together; the free minutes
+            come off the total once. Nothing here to switch. */}
+        <WaitBreakdown
           className="mt-2"
-          value={line.consignment.waitBasis}
           pickupMinutes={line.pickupWaitMinutes}
           deliveryMinutes={line.deliveryWaitMinutes}
-          disabled={!editable || busy}
-          disabledReason={!editable ? 'The invoice is approved. Un-approve it to change this.' : undefined}
-          onChange={(basis) => {
-            // A card-priced line is re-priced, which replaces prices typed by hand.
-            if (
-              line.edited &&
-              line.rateCardId &&
-              !window.confirm(
-                'Switching re-prices this job from the rate card and replaces the prices you edited by hand. Continue?',
-              )
-            ) {
-              return;
-            }
-            onWaitBasis(basis);
-          }}
+          totalMinutes={line.waitMinutes}
+          freeMinutes={line.freeWaitMinutes}
+          chargedMinutes={line.chargedWaitMinutes}
         />
 
         {/* Both ends in full. The city alone is not enough to settle a query

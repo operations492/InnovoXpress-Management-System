@@ -145,9 +145,8 @@ export function receiptHtml(quote: RateCardQuoteDto, meta: ReceiptMeta): string 
   <table class="ix-grid">
     <thead>
       <tr>
-        <th style="width:34%">Destination</th>
-        <th style="width:21%">Service level</th>
-        <th style="width:21%">Freight item</th>
+        <th style="width:46%">Destination</th>
+        <th style="width:30%">Service level</th>
         <th style="width:12%" class="ix-num">Distance (km)</th>
         <th style="width:12%" class="ix-num">Base Price</th>
       </tr>
@@ -161,7 +160,6 @@ export function receiptHtml(quote: RateCardQuoteDto, meta: ReceiptMeta): string 
           <div class="ix-working">${working}</div>
         </td>
         <td>${esc(quote.serviceLevel.name)}</td>
-        <td>${esc(quote.freightItem.name)}</td>
         <td class="ix-num">${meta.distanceKm}</td>
         <td class="ix-num">${money(basePrice)}</td>
       </tr>

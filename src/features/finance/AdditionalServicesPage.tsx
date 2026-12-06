@@ -12,14 +12,14 @@ import { cn } from '@/lib/utils';
 import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useToast } from '@/components/Toast';
 import type { AdditionalService, AdditionalServicePatch } from '@/domain/services';
-import type { ServiceHoursDto } from '@/lib/api';
+import type { AfterHoursDto } from '@/lib/api';
 import { useAdditionalServicesStore } from '@/store/AdditionalServicesProvider';
 import { ServiceDetailPanel } from './components/ServiceDetailPanel';
-import { ServiceHoursModal, summariseHours } from './components/ServiceHoursModal';
+import { ServiceHoursModal, describeHours } from './components/ServiceHoursModal';
 
 const GRID = 'grid grid-cols-[1fr_72px] gap-2 sm:grid-cols-[1fr_92px]';
 /**
- * The system tab carries a third column for the hours and their settings button.
+ * The system tab carries a third column for the after-hours times and their settings button.
  * Below sm that column drops to a second line (see HOURS_CELL) so the name keeps its width.
  */
 const SYSTEM_GRID = 'grid grid-cols-[1fr_72px] gap-2 sm:grid-cols-[1fr_auto_92px]';
@@ -39,6 +39,7 @@ export function AdditionalServicesPage() {
   const [newName, setNewName] = useState('');
   const [tab, setTab] = useState('manual');
   const [hoursFor, setHoursFor] = useState<AdditionalService | null>(null);
+  const [savingHours, setSavingHours] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -69,14 +70,17 @@ export function AdditionalServicesPage() {
     setSelectedId((next === 'system' ? system : manual)[0]?.id ?? null);
   };
 
-  const saveHours = async (hours: ServiceHoursDto) => {
+  const saveHours = async (hours: AfterHoursDto) => {
     if (!hoursFor) return;
+    setSavingHours(true);
     try {
       const saved = await store.update(hoursFor.id, { hours });
       setHoursFor(null);
-      flash(`${saved.name} hours saved`);
+      flash(`${saved.name} after-hours times saved`);
     } catch (e) {
-      flash(`Could not save hours: ${reason(e)}`);
+      flash(`Could not save after-hours times: ${reason(e)}`);
+    } finally {
+      setSavingHours(false);
     }
   };
 
@@ -157,7 +161,7 @@ export function AdditionalServicesPage() {
           <div className="overflow-hidden rounded-xl border bg-card">
             <div className={cn(onSystemTab ? SYSTEM_GRID : GRID, 'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground')}>
               <span>Service</span>
-              {onSystemTab && <span className={HOURS_CELL}>Business hours</span>}
+              {onSystemTab && <span className={HOURS_CELL}>After hours</span>}
               <span className="text-right">Status</span>
             </div>
 
@@ -199,15 +203,16 @@ export function AdditionalServicesPage() {
                       /* Sits above the row's click target so the button stays clickable. */
                       <span className={cn(HOURS_CELL, 'relative z-10 flex items-center gap-2')}>
                         <span className="font-mono text-[10px] text-muted-foreground">
-                          {summariseHours(s.hours)}
+                          {describeHours(s.hours)}
                         </span>
                         <Button
                           variant="utility"
                           size="sm"
+                          aria-label={`Edit after-hours times for ${s.name}`}
                           leadingIcon={<Icon name="sliders" size={13} />}
                           onClick={() => setHoursFor(s)}
                         >
-                          Hours
+                          Times
                         </Button>
                       </span>
                     )}
@@ -268,11 +273,12 @@ export function AdditionalServicesPage() {
         <p className="mt-2 text-xs text-muted-foreground">You'll set pricing and options after it's created.</p>
       </Modal>
 
-      {/* Mounted only while open, so each visit starts from the saved hours. */}
+      {/* Mounted only while open, so each visit starts from the saved times. */}
       {hoursFor && (
         <ServiceHoursModal
           key={hoursFor.id}
           service={hoursFor}
+          busy={savingHours}
           onClose={() => setHoursFor(null)}
           onSave={saveHours}
         />

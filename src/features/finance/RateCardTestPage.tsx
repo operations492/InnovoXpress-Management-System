@@ -63,32 +63,47 @@ export function RateCardTestPage() {
 
   const card = useQuery({ queryKey: ['rateCard', cardId], queryFn: () => api.getRateCard(cardId) });
   const levels = useQuery({ queryKey: ['serviceLevels'], queryFn: () => api.listServiceLevels() });
-  const items = useQuery({ queryKey: ['freightItems'], queryFn: () => api.listFreightItems() });
-  const services = useQuery({
-    queryKey: ['cardServices', cardId],
-    queryFn: () => api.listCardServices(cardId),
-  });
 
   const [pickup, setPickup] = useState('');
   const [delivery, setDelivery] = useState('');
   const [serviceLevelId, setServiceLevelId] = useState('');
-  const [freightItemId, setFreightItemId] = useState('');
   const [distanceKm, setDistanceKm] = useState('0');
-  const [waitMinutes, setWaitMinutes] = useState('0');
+  const [pickupWait, setPickupWait] = useState('0');
+  const [deliveryWait, setDeliveryWait] = useState('0');
   const [on, setOn] = useState(today());
+
+  // Extras are priced per service level, so the list follows the level picked.
+  const services = useQuery({
+    queryKey: ['cardServices', cardId, serviceLevelId],
+    queryFn: () => api.listCardServices(cardId, serviceLevelId),
+    enabled: !!serviceLevelId,
+  });
+
+  // Waiting is billed as one figure: both stops added together, with the
+  // card's free minutes coming off that total once — not once per stop.
+  const minutes = (s: string) => Math.max(0, Math.trunc(Number(s) || 0));
+  const totalWait = minutes(pickupWait) + minutes(deliveryWait);
+
+  /*
+   * Only the charges this card carries at this level, and only the ones somebody
+   * chooses. The endpoint returns the whole catalogue with this card's price
+   * attached because the editor's picker needs everything on offer; here that
+   * would be a list of things this customer has never been quoted, plus the
+   * automatic charge, which is decided by the job's time rather than by a tick.
+   */
+  const onCard = (services.data ?? []).filter(
+    (s) => s.override !== null && s.trigger === 'MANUAL',
+  );
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [quote, setQuote] = useState<RateCardQuoteDto | null>(null);
   const [meta, setMeta] = useState<ReceiptMeta | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
-  // Start on the first of each catalogue, so the form is usable without four
-  // decisions that most cards only have one answer to anyway.
+  // Start on the first service level, so the form is usable without a
+  // decision that most cards only have one answer to anyway.
   useEffect(() => {
     if (!serviceLevelId && levels.data?.length) setServiceLevelId(levels.data[0].id);
   }, [levels.data, serviceLevelId]);
-  useEffect(() => {
-    if (!freightItemId && items.data?.length) setFreightItemId(items.data[0].id);
-  }, [items.data, freightItemId]);
 
   const price = useMutation({
     // The receipt has to describe the job that was priced, not whatever is in
@@ -98,10 +113,11 @@ export function RateCardTestPage() {
         ...(pickup.trim() ? { pickupPostalCode: pickup.trim() } : {}),
         deliveryPostalCode: delivery.trim(),
         serviceLevelId,
-        freightItemId,
         distanceKm: Number(distanceKm) || 0,
-        waitMinutes: Math.trunc(Number(waitMinutes) || 0),
-        additionalServiceIds: [...picked],
+        waitMinutes: totalWait,
+        // Only ticks that this level's card actually prices — a tick left over
+        // from another level would otherwise be sent for a charge not on offer.
+        additionalServiceIds: onCard.filter((s) => picked.has(s.id)).map((s) => s.id),
         on,
       };
       const res = await api.quoteRateCard(cardId, body);
@@ -130,19 +146,9 @@ export function RateCardTestPage() {
       return next;
     });
 
-  // The pickup box is context; only a destination is needed to get a price.
-  const ready = delivery.trim() && serviceLevelId && freightItemId;
-
-  /*
-   * Only the charges this card carries, and only the ones somebody chooses. The
-   * endpoint returns the whole catalogue with this card's price attached because
-   * the editor's picker needs everything on offer; here that would be a list of
-   * things this customer has never been quoted, plus the automatic charge, which
-   * is decided by the job's time rather than by a tick.
-   */
-  const onCard = (services.data ?? []).filter(
-    (s) => s.override !== null && s.trigger === 'MANUAL',
-  );
+  // The pickup box is context; only a destination and a level are needed to get
+  // a price. Wait for the level's extras so a tick is never dropped mid-load.
+  const ready = delivery.trim() && serviceLevelId && !services.isLoading;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -202,13 +208,8 @@ export function RateCardTestPage() {
                 onChange={(e) => setServiceLevelId(e.target.value)}
               />
             </Field>
-            <Field label="Freight item">
-              <Select
-                placeholder="Pick one"
-                options={(items.data ?? []).map((i) => ({ value: i.id, label: i.name }))}
-                value={freightItemId}
-                onChange={(e) => setFreightItemId(e.target.value)}
-              />
+            <Field label="On date" hint="Checks the card's window">
+              <Input type="date" value={on} onChange={(e) => setOn(e.target.value)} />
             </Field>
           </div>
 
@@ -222,17 +223,26 @@ export function RateCardTestPage() {
                 onChange={(e) => setDistanceKm(e.target.value)}
               />
             </Field>
-            <Field label="Waiting (minutes)">
+            <Field label="Wait at pickup (min)">
               <Input
                 type="number"
                 min="0"
                 step="1"
-                value={waitMinutes}
-                onChange={(e) => setWaitMinutes(e.target.value)}
+                value={pickupWait}
+                onChange={(e) => setPickupWait(e.target.value)}
               />
             </Field>
-            <Field label="On date" hint="Checks the card's window">
-              <Input type="date" value={on} onChange={(e) => setOn(e.target.value)} />
+            <Field
+              label="Wait at delivery (min)"
+              hint={`Total ${totalWait} min — free minutes come off once`}
+            >
+              <Input
+                type="number"
+                min="0"
+                step="1"
+                value={deliveryWait}
+                onChange={(e) => setDeliveryWait(e.target.value)}
+              />
             </Field>
           </div>
 
@@ -245,7 +255,8 @@ export function RateCardTestPage() {
             )}
             {!services.isLoading && onCard.length === 0 && (
               <p className="text-[11px] text-muted-foreground">
-                This card prices no additional services. Add them under Edit rates.
+                This card prices no additional services at this service level. Add them under
+                Edit rates.
               </p>
             )}
             <div className="flex flex-col gap-1.5">
@@ -312,8 +323,8 @@ export function RateCardTestPage() {
             <>
               <p className="font-mono text-[11px] text-muted-foreground">
                 {quote.from && quote.to
-                  ? `${quote.from.zoneName} → ${quote.to.zoneName} · ${quote.serviceLevel.name} · ${quote.freightItem.name}`
-                  : `${quote.serviceLevel.name} · ${quote.freightItem.name}`}
+                  ? `${quote.from.zoneName} → ${quote.to.zoneName} · ${quote.serviceLevel.name}`
+                  : quote.serviceLevel.name}
               </p>
 
               {quote.warnings.map((w) => (

@@ -11,12 +11,18 @@
  * z-index 200–700 and beat Radix's 50, so a dialog opened over a map lands behind
  * it. Sitting inside the same dialog sidesteps that entirely — and seeing "8 min"
  * beside where the driver actually is happens to be the decision being made.
+ *
+ * The ranking is a SNAPSHOT taken when the picker opens, not a live feed: it shows
+ * its age and a Refresh button, and a refresh keeps the rows in the order the
+ * operator has already been reading (see useNearestDrivers for why it stopped
+ * polling).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Avatar, Button, Icon, Modal } from '@/ui';
 import { cn } from '@/lib/utils';
 import { formatDistance } from '@/domain/trail';
-import type { DriverRouteDto } from '@/lib/api';
+import type { DriverRouteDto, NearestDriverDto } from '@/lib/api';
 import { useDrivers } from '../hooks/useDrivers';
 import { useNearestDrivers } from '../hooks/useNearestDrivers';
 import { useDriverRoute } from '../hooks/useDriverRoute';
@@ -60,6 +66,15 @@ interface Row {
   staleSeconds: number | null;
 }
 
+/** How often the snapshot's "as of …" age is re-read while the picker is open. */
+const AGE_TICK_MS = 5_000;
+
+/** The remembered display order, and which order it was remembered for. */
+interface FrozenOrder {
+  consignmentId: string | null;
+  ids: string[];
+}
+
 export function DriverAssignPopover({
   open,
   onClose,
@@ -84,18 +99,79 @@ export function DriverAssignPopover({
   const nearest = useNearestDrivers(single ? (consignmentId as string) : null, open && single);
 
   // The road line for whoever is selected. One call per selection, not per driver —
-  // OSRM returns geometry for one pair at a time, which is why the ranking and the
-  // line come from different endpoints.
+  // the routing engine returns geometry for one pair at a time, which is why the
+  // ranking and the line come from different endpoints. Like the ranking it is a
+  // snapshot: it moves only on a new selection or a Refresh.
   const { route, isLoading: routeLoading } = useDriverRoute(
     open && single ? (consignmentId as string) : null,
     pick,
   );
+
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (open) {
       setPick(currentDriverId ?? null);
     }
   }, [open, currentDriverId]);
+
+  /*
+   * Freeze the row ORDER for one opening of the picker.
+   *
+   * Re-sorting under the operator's cursor is how the wrong driver gets assigned:
+   * they reach for the top row, a refresh lands, two drivers swap, and the click
+   * lands on the other one. So the first snapshot of an opening fixes the order. A
+   * Refresh updates every value in place; a driver not seen before is appended, in
+   * the server's rank order; one no longer returned simply drops out. Closing the
+   * picker or switching order forgets it, so every opening ranks afresh.
+   */
+  const orderRef = useRef<FrozenOrder>({ consignmentId: null, ids: [] });
+
+  useEffect(() => {
+    if (!open) orderRef.current = { consignmentId: null, ids: [] };
+  }, [open]);
+
+  const ordered = useMemo<NearestDriverDto[]>(() => {
+    const incoming = nearest.rows;
+    if (incoming.length === 0) return incoming;
+
+    const forId = consignmentId ?? null;
+    const frozen = orderRef.current;
+    if (frozen.ids.length === 0 || frozen.consignmentId !== forId) {
+      orderRef.current = { consignmentId: forId, ids: incoming.map((d) => d.driverId) };
+      return incoming;
+    }
+
+    const place = new Map(frozen.ids.map((id, i) => [id, i]));
+    // Array#sort is stable, so newcomers keep the server's order among themselves.
+    const sorted = [...incoming].sort(
+      (a, b) =>
+        (place.get(a.driverId) ?? Number.MAX_SAFE_INTEGER) -
+        (place.get(b.driverId) ?? Number.MAX_SAFE_INTEGER),
+    );
+
+    // Remember newcomers, so they keep their appended place on the next refresh.
+    for (const d of sorted) {
+      if (!place.has(d.driverId)) frozen.ids.push(d.driverId);
+    }
+    return sorted;
+  }, [nearest.rows, consignmentId]);
+
+  /** A measured answer is on screen — the thing an age and a Refresh are about. */
+  const hasSnapshot =
+    open && single && nearest.meta !== null && nearest.dataUpdatedAt > 0;
+
+  /**
+   * Take a new snapshot — the only way one is taken once the picker is open. The
+   * selected driver's road line starts where they were, so it is redrawn from where
+   * they are now. Selection is a driver id, so it stays on the same driver.
+   */
+  const refresh = () => {
+    void nearest.refetch();
+    void queryClient.invalidateQueries({
+      queryKey: ['consignments', 'driver-route', consignmentId],
+    });
+  };
 
   /*
    * Merge the ranked list with the rest of the roster.
@@ -120,9 +196,9 @@ export function DriverAssignPopover({
       }));
     }
 
-    const onShift = new Set(nearest.rows.map((d) => d.driverId));
+    const onShift = new Set(ordered.map((d) => d.driverId));
 
-    const measured: Row[] = nearest.rows.map((d) => ({
+    const measured: Row[] = ordered.map((d) => ({
       id: d.driverId,
       name: d.name,
       code: d.code ?? '',
@@ -149,9 +225,14 @@ export function DriverAssignPopover({
       }));
 
     return [...measured, ...away];
-  }, [single, nearest.meta, nearest.rows, roster]);
+  }, [single, nearest.meta, ordered, roster]);
 
-  /** 1-based badge, only for drivers we could actually measure. */
+  /**
+   * The green 1-based badge, numbered down the list AS DISPLAYED — not the server's
+   * rank — and only for drivers we could measure (the rest have no pin). The map is
+   * handed this same map, so the "1" on a pin is always the "1" in the list, even
+   * after a Refresh has measured them in a different order.
+   */
   const rankOf = useMemo(() => {
     const map = new Map<string, number>();
     let n = 0;
@@ -199,6 +280,19 @@ export function DriverAssignPopover({
           <span className="text-[12px]">
             · ranked by drive time to {nearest.meta.pickup.city}
           </span>
+        )}
+        {hasSnapshot && (
+          <>
+            <SnapshotAge at={nearest.dataUpdatedAt} />
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={nearest.isFetching}
+              onClick={refresh}
+            >
+              {nearest.isFetching ? 'Refreshing…' : 'Refresh'}
+            </Button>
+          </>
         )}
       </div>
 
@@ -275,7 +369,7 @@ export function DriverAssignPopover({
             <div className="h-[240px] sm:h-[280px] lg:h-[300px]">
               <DriverProximityMap
                 pickup={nearest.meta.pickup}
-                drivers={nearest.rows}
+                drivers={ordered}
                 selectedId={pick}
                 onSelect={setPick}
                 rankOf={rankOf}
@@ -380,6 +474,25 @@ function DriverRow({
       )}
     </button>
   );
+}
+
+/**
+ * How old the ranking on screen is. Nothing refreshes it by itself, so its age is
+ * the honest thing to show. The small clock lives here, not in the picker, so a tick
+ * re-renders one span rather than the list and the map — and it runs only while
+ * this is mounted, which is only while the picker is open with a snapshot.
+ */
+function SnapshotAge({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), AGE_TICK_MS);
+    return () => clearInterval(t);
+  }, []);
+
+  // A refresh can land between ticks, leaving `now` behind `at`: that is "just now".
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  return <span className="text-[12px]">· as of {ago(seconds)}</span>;
 }
 
 /**
