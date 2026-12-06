@@ -35,6 +35,9 @@ export function Step({
   );
 }
 
+/** Controls inside a row that handle their own clicks (the row's own button included). */
+const INTERACTIVE = 'button, a, input, select, textarea, label, [role="button"], [role="switch"]';
+
 export function Row({
   label,
   selected,
@@ -49,14 +52,21 @@ export function Row({
   meta?: ReactNode;
   badges?: ReactNode;
   actions?: ReactNode;
-  /** Read-only content under the row, outside the clickable area. */
+  /** Read-only content under the row (it selects the row like the rest of it). */
   details?: ReactNode;
   onClick: () => void;
 }) {
   return (
+    // The whole row selects, not just its top line: a click anywhere that is not
+    // on one of the row's own controls counts. The inner <button> stays the
+    // keyboard and screen-reader target, so the div needs no role of its own.
     <div
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+        onClick();
+      }}
       className={cn(
-        'w-full border-b border-l-2 last:border-b-0',
+        'w-full cursor-pointer border-b border-l-2 last:border-b-0',
         selected ? 'border-l-primary bg-accent' : 'border-l-transparent hover:bg-muted',
       )}
     >
