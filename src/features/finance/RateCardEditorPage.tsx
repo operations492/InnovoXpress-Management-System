@@ -21,6 +21,8 @@
  *  - After a write, the cache takes the server's answer and the refetch lands
  *    BEFORE local edits are dropped, so old values never flash back.
  *  - The whole body is keyed by card id, so no state crosses between cards.
+ *  - Every URL change starts from the live address bar, so a request that
+ *    finishes late can never undo a choice made while it was out.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -140,18 +142,27 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   const fi = params.get('fi');
   const to = params.get('to');
 
+  /*
+   * Every search-param write starts from the LIVE URL, never from React
+   * Router's `setParams(prev => …)`: that `prev` is the params of the render
+   * that created the setter, not the address bar now. A callback landing after
+   * a request (a removal, a new level) would rebuild the URL from that stale
+   * copy and silently wipe whatever the operator picked in the meantime.
+   */
+  const liveParams = () => new URLSearchParams(window.location.search);
+  const updateParams = (change: (p: URLSearchParams) => void, replace = false) => {
+    const next = liveParams();
+    change(next);
+    setParams(next, { replace });
+  };
+
   const setSelection = (patch: Selection, replace = false) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        for (const [k, v] of Object.entries(patch)) {
-          if (v) next.set(k, v);
-          else next.delete(k);
-        }
-        return next;
-      },
-      { replace },
-    );
+    updateParams((p) => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v) p.set(k, v);
+        else p.delete(k);
+      }
+    }, replace);
 
   const zoneListId = card.zoneList.id;
   const zoneList = useQuery({
@@ -296,8 +307,11 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
 
   /** Move to another cell. Changing the freight item never goes through here: it is not part of a price. */
   const pickCell = (patch: { sl?: string; to?: string }) => {
-    const nextSl = patch.sl ?? sl;
-    let nextTo = patch.to ?? to;
+    // The live selection, not this render's: this also runs when a request
+    // finishes (a level just created), by which time the URL may have moved.
+    const live = liveParams();
+    const nextSl = patch.sl ?? live.get('sl');
+    let nextTo = patch.to ?? live.get('to');
     // A zone carried over from another level that this one neither prices nor
     // added is dropped, so Step 3 shows only what was chosen for this level.
     if (patch.sl && patch.to === undefined && nextTo && !zoneShown(patch.sl, nextTo)) nextTo = null;
@@ -367,35 +381,61 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
       return next;
     });
     setDraft((d) => (d && d.sl === id ? null : d));
-    setParams(
-      (prev) => {
-        if (prev.get('sl') !== id) return prev;
-        const next = new URLSearchParams(prev);
-        next.delete('sl');
-        return next;
-      },
-      { replace: true },
-    );
+    // Only while it is STILL the live selection, and then its zone goes with
+    // it. If the operator has moved to another level, the URL is theirs.
+    if (liveParams().get('sl') !== id) return;
+    updateParams((p) => {
+      p.delete('sl');
+      p.delete('to');
+    }, true);
   };
 
+  /** The level whose "Remove from this card?" dialog is open. */
   const [removingLevel, setRemovingLevel] = useState<LevelOnCard | null>(null);
+  /*
+   * Levels whose DELETE is out. The dialog closes on confirm so the rest of
+   * the card stays usable; the row itself reads "Removing…" and is inert. An
+   * id stays here after success until its row has actually gone (see below).
+   */
+  const [levelsInFlight, setLevelsInFlight] = useState<string[]>([]);
+  /** A failed removal, shown in that level's dialog — the same place as always. */
+  const [removeLevelError, setRemoveLevelError] = useState<{ id: string; message: string } | null>(
+    null,
+  );
   const removeLevel = useMutation({
-    mutationFn: (id: string) => api.removeCardServiceLevel(cardId, id),
+    mutationFn: (level: LevelOnCard) => api.removeCardServiceLevel(cardId, level.id),
     onMutate: () => qc.cancelQueries({ queryKey: cardKey }),
-    onSuccess: async (_v, id) => {
+    onSuccess: (_v, { id }) => {
       // The server deleted both its zone prices and its additional services.
+      // Tidy up NOW, not after the refetch: the cache no longer holds anything
+      // of this level that could flash back, and waiting left it looking
+      // selected and priced for a second or two.
       patchCard((c) => ({
         ...c,
         rates: c.rates.filter((r) => r.serviceLevel.id !== id),
         services: c.services.filter((s) => s.serviceLevelId !== id),
       }));
       qc.removeQueries({ queryKey: ['cardServices', cardId, id] });
-      await qc.invalidateQueries({ queryKey: cardKey });
       forgetLevel(id);
-      setRemovingLevel(null);
       flash('Service level removed from this card');
+      // Re-sync in the background; nothing waits on it.
+      void qc.invalidateQueries({ queryKey: cardKey });
+    },
+    onError: (err, level) => {
+      // Nothing is tidied: the level stays on the card. Its dialog reopens with
+      // the reason, unless the operator has since opened another level's.
+      setLevelsInFlight((prev) => prev.filter((x) => x !== level.id));
+      setRemoveLevelError({ id: level.id, message: errorText(err) });
+      setRemovingLevel((cur) => cur ?? level);
     },
   });
+
+  const confirmRemoveLevel = (level: LevelOnCard) => {
+    setRemoveLevelError(null);
+    setLevelsInFlight((prev) => (prev.includes(level.id) ? prev : [...prev, level.id]));
+    setRemovingLevel(null);
+    removeLevel.mutate(level);
+  };
 
   const askRemoveLevel = (level: LevelOnCard) => {
     if (level.count === 0 && level.services.length === 0) {
@@ -403,9 +443,21 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
       guard(() => forgetLevel(level.id), draft?.sl === level.id);
       return;
     }
-    removeLevel.reset();
+    setRemoveLevelError(null);
     setRemovingLevel(level);
   };
+
+  // A removal that succeeded keeps its "Removing…" until the row has really
+  // gone: the URL and the card prop catch up a beat after local state, and the
+  // row must not look un-removed in between.
+  const listedLevels = levels.map((l) => l.id).join(' ');
+  useEffect(() => {
+    const listed = new Set(listedLevels.split(' '));
+    setLevelsInFlight((prev) => {
+      const next = prev.filter((id) => listed.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [listedLevels]);
 
   /** "+ Create a new service level…": the inline form under the dropdown. */
   const [creatingLevel, setCreatingLevel] = useState(false);
@@ -570,19 +622,24 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           ) : (
             levels.map((l) => {
               const unsaved = l.count === 0 && l.services.length === 0;
+              // Its DELETE is out: listed until it lands, but nothing on it works.
+              const removing = levelsInFlight.includes(l.id);
               return (
                 <Row
                   key={l.id}
                   label={l.name}
                   selected={l.id === sl}
-                  meta={`${l.count} zone${l.count === 1 ? '' : 's'} priced`}
-                  badges={unsaved ? <Badge tone="warning">Not saved</Badge> : undefined}
-                  onClick={() => pickCell({ sl: l.id })}
+                  meta={removing ? 'Removing…' : `${l.count} zone${l.count === 1 ? '' : 's'} priced`}
+                  badges={unsaved && !removing ? <Badge tone="warning">Not saved</Badge> : undefined}
+                  onClick={() => {
+                    if (!removing) pickCell({ sl: l.id });
+                  }}
                   actions={
                     <>
                       <Button
                         variant="ghost"
                         size="sm"
+                        disabled={removing}
                         onClick={() => setServicesFor({ id: l.id, name: l.name })}
                       >
                         Additional Services
@@ -590,8 +647,9 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                       <button
                         type="button"
                         aria-label={`Remove ${l.name} from this card`}
+                        disabled={removing}
                         onClick={() => askRemoveLevel(l)}
-                        className="grid size-8 place-items-center rounded text-muted-foreground hover:text-destructive max-sm:size-9"
+                        className="grid size-8 place-items-center rounded text-muted-foreground hover:text-destructive disabled:pointer-events-none disabled:opacity-40 max-sm:size-9"
                       >
                         <Icon name="x" size={13} />
                       </button>
@@ -754,10 +812,10 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
         <ConfirmModal
           title={`Remove ${removingLevel.name} from this card?`}
           confirmLabel="Remove"
-          pending={removeLevel.isPending}
-          error={removeLevel.isError ? errorText(removeLevel.error) : null}
+          pending={levelsInFlight.includes(removingLevel.id)}
+          error={removeLevelError?.id === removingLevel.id ? removeLevelError.message : null}
           onCancel={() => setRemovingLevel(null)}
-          onConfirm={() => removeLevel.mutate(removingLevel.id)}
+          onConfirm={() => confirmRemoveLevel(removingLevel)}
         >
           <p>
             Its <b className="text-foreground">{removingLevel.count}</b> zone price
