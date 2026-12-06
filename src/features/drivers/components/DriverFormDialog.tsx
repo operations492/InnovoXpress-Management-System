@@ -11,7 +11,9 @@
  * A picked photo or ID card is only staged here, with a local preview: nothing
  * reaches Storage until "Save changes" — or, for a new driver, "Add driver",
  * which uploads them straight after the create because an upload needs the
- * driver's id. Closing without saving discards them.
+ * driver's id. Closing without saving discards them. Removing a saved one is
+ * staged the same way (edit only — a new driver has nothing saved): the
+ * picture greys out and is deleted on "Save changes"; Undo or closing keeps it.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -72,6 +74,10 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
   // the latest blob URLs rather than the ones from the first render.
   const previewsRef = useRef<Partial<Record<DriverDocKind, string>>>({});
   const [uploading, setUploading] = useState<DriverDocKind | null>(null);
+  // Saved documents marked for deletion on Save. A kind is never both staged
+  // and marked: marking drops the staged file, picking clears the mark.
+  const [removals, setRemovals] = useState<Partial<Record<DriverDocKind, true>>>({});
+  const [deleting, setDeleting] = useState<DriverDocKind | null>(null);
 
   const [showPassword, setShowPassword] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -119,8 +125,8 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
   const valid = t(name) !== '' && t(code) !== '' && t(mobile) !== '';
   const dirty =
     t(name) !== saved.name || t(code) !== (saved.code ?? '') || t(mobile) !== (saved.mobile ?? '');
-  // A staged document is an unsaved change too.
-  const docsDirty = Object.keys(pending).length > 0;
+  // A staged document or a marked removal is an unsaved change too.
+  const docsDirty = Object.keys(pending).length > 0 || Object.keys(removals).length > 0;
 
   const copy = (label: string, value: string) => {
     void navigator.clipboard
@@ -144,6 +150,21 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
     }
   };
 
+  /** True once deleted; false after flashing why it was not. */
+  const removeDoc = async (id: string, kind: DriverDocKind): Promise<boolean> => {
+    setDeleting(kind);
+    try {
+      await store.removeDocument(id, kind);
+      await qc.invalidateQueries({ queryKey: ['drivers', id, 'documents'] });
+      return true;
+    } catch (e) {
+      flash(`${labelOf(kind)} was not removed: ${reason(e)}`);
+      return false;
+    } finally {
+      setDeleting(null);
+    }
+  };
+
   // Stage only, in both modes: the upload waits for Save changes / Add driver.
   const pick = async (kind: DriverDocKind, file: File) => {
     const ready = await prepareDriverDoc(file).catch((e: unknown) => reason(e));
@@ -153,6 +174,8 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
     }
     setPending((p) => ({ ...p, [kind]: ready }));
     swapPreview(kind, URL.createObjectURL(ready));
+    // A replacement supersedes a pending removal.
+    clearRemoval(kind);
   };
 
   const unstage = (kind: DriverDocKind) => {
@@ -162,6 +185,20 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
       return next;
     });
     swapPreview(kind, null);
+  };
+
+  // Staged like a pick: nothing is deleted until Save changes.
+  const markRemoval = (kind: DriverDocKind) => {
+    unstage(kind);
+    setRemovals((r) => ({ ...r, [kind]: true }));
+  };
+
+  const clearRemoval = (kind: DriverDocKind) => {
+    setRemovals((r) => {
+      const next = { ...r };
+      delete next[kind];
+      return next;
+    });
   };
 
   const add = async () => {
@@ -204,20 +241,25 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
         if (t(code) !== saved.code) patch.code = t(code);
         if (t(mobile) !== saved.mobile) patch.mobile = t(mobile);
         await store.update(driverId, patch);
-        // The server holds these now, so a retry after a failed upload resends
-        // only the documents.
+        // The server holds these now, so a retry after a failed document change
+        // resends only the documents.
         setSaved({ name: t(name), code: t(code), mobile: t(mobile) });
       }
+      // Marked removals go first, one at a time; each one that lands is cleared.
+      let allDone = true;
+      for (const kind of Object.keys(removals) as DriverDocKind[]) {
+        if (await removeDoc(driverId, kind)) clearRemoval(kind);
+        else allDone = false;
+      }
       // Staged documents go up one at a time; each one that lands is unstaged.
-      let allUploaded = true;
       for (const kind of Object.keys(pending) as DriverDocKind[]) {
         const file = pending[kind];
         if (!file) continue;
         if (await upload(driverId, kind, file)) unstage(kind);
-        else allUploaded = false;
+        else allDone = false;
       }
-      // A failure was already flashed; stay open with it still staged.
-      if (!allUploaded) return;
+      // A failure was already flashed; stay open with it still staged or marked.
+      if (!allDone) return;
       flash(`${t(name)} saved`);
       onClose();
     } catch (e) {
@@ -387,12 +429,16 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
                 kind={kind}
                 label={label}
                 hint={
-                  pending[kind]
-                    ? editing
-                      ? 'Not saved yet — uploads when you save.'
-                      : 'Uploads when you add the driver.'
-                    : hint
+                  removals[kind]
+                    ? 'Removed when you save.'
+                    : pending[kind]
+                      ? editing
+                        ? 'Not saved yet — uploads when you save.'
+                        : 'Uploads when you add the driver.'
+                      : hint
                 }
+                // While marked for removal there is no preview (marking drops it),
+                // so this is the saved picture, which the slot greys out.
                 src={
                   previews[kind] ??
                   (editing
@@ -403,10 +449,17 @@ export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProp
                 }
                 loading={editing && docs.isPending && !previews[kind]}
                 staged={!!pending[kind]}
+                removing={!!removals[kind]}
                 onPick={(f) => void pick(kind, f)}
-                onUndo={() => unstage(kind)}
+                onRemove={editing ? () => markRemoval(kind) : undefined}
+                onUndo={() => {
+                  unstage(kind);
+                  clearRemoval(kind);
+                }}
                 disabled={busy || uploading !== null}
-                busyLabel={uploading === kind ? 'Uploading…' : null}
+                busyLabel={
+                  uploading === kind ? 'Uploading…' : deleting === kind ? 'Removing…' : null
+                }
               />
             ))}
           </div>

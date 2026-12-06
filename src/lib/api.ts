@@ -1119,6 +1119,9 @@ export const api = {
     body.append('file', file);
     return post<DriverDocumentsDto>(`/api/drivers/${id}/documents/${kind}`, body);
   },
+  /** Admin removes a wrong upload; answers with the fresh links, like the upload. */
+  deleteDriverDocument: (id: string, kind: DriverDocKind) =>
+    del<DriverDocumentsDto>(`/api/drivers/${id}/documents/${kind}`),
 
   /** Roster rows with no login yet — the picker when creating a driver account. */
   listUnlinkedDrivers: () =>

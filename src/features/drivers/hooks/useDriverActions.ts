@@ -89,6 +89,17 @@ export function useDriverActions() {
           return null;
         }
       },
+
+      removeDocument: async (driver: Driver, kind: DriverDocKind): Promise<DriverDocuments | null> => {
+        try {
+          const docs = await store.removeDocument(driver.id, kind);
+          flash(kind === 'photo' ? 'Photo removed' : 'ID card removed');
+          return docs;
+        } catch (e) {
+          flash(`Could not remove: ${reason(e)}`);
+          return null;
+        }
+      },
     }),
     [store, flash],
   );

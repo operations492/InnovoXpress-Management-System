@@ -6,6 +6,8 @@
  * - **A picked file is only staged.** The parent keeps it, this slot shows it
  *   with a "Not saved" tag, and nothing reaches Storage until the operator
  *   presses Save. Closing without saving throws it away.
+ * - **Remove is staged the same way.** It greys the saved picture out under a
+ *   "Will be removed" tag; Save deletes it, Undo or closing keeps it.
  * - **The whole picture is always visible.** A fixed 4:3 frame with
  *   `object-contain` letterboxes a portrait selfie and a landscape licence
  *   alike; `object-cover` cropped heads and card edges off.
@@ -78,7 +80,11 @@ interface DriverDocSlotProps {
   staged?: boolean;
   /** Omit to make the slot view-only. */
   onPick?: (file: File) => void;
-  /** Drop the staged file and show the saved one again. */
+  /** The saved document is marked for removal when the operator saves. */
+  removing?: boolean;
+  /** Mark the saved document for removal. Offered only while a saved one shows. */
+  onRemove?: () => void;
+  /** Drop the staged file or the pending removal, and show the saved one again. */
   onUndo?: () => void;
   disabled?: boolean;
   /** Replaces the pick button's text while this slot is saving, e.g. "Uploading…". */
@@ -92,7 +98,9 @@ export function DriverDocSlot({
   src,
   loading,
   staged,
+  removing,
   onPick,
+  onRemove,
   onUndo,
   disabled,
   busyLabel,
@@ -106,6 +114,7 @@ export function DriverDocSlot({
       <span className="flex min-h-5 items-center gap-2 text-xs font-medium text-muted-foreground">
         {label}
         {staged && <Badge tone="warning">Not saved</Badge>}
+        {removing && <Badge tone="danger">Will be removed</Badge>}
       </span>
 
       <div
@@ -126,7 +135,14 @@ export function DriverDocSlot({
             aria-label={`View ${label} full size`}
             title="View full size"
           >
-            <img src={url} alt={label} className="absolute inset-0 size-full object-contain" />
+            <img
+              src={url}
+              alt={label}
+              className={cn(
+                'absolute inset-0 size-full object-contain',
+                removing && 'opacity-35 grayscale',
+              )}
+            />
             <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-foreground shadow-xs">
               <Icon name="search" size={11} />
               View
@@ -166,11 +182,21 @@ export function DriverDocSlot({
             >
               {busyLabel ?? (url ? 'Replace' : 'Upload')}
             </Button>
-            {staged && onUndo && (
+            {(staged || removing) && onUndo ? (
               <Button variant="ghost" size="sm" disabled={disabled} onClick={onUndo}>
                 Undo
               </Button>
-            )}
+            ) : url && onRemove ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-danger"
+                disabled={disabled}
+                onClick={onRemove}
+              >
+                Remove
+              </Button>
+            ) : null}
           </div>
         </>
       )}
@@ -179,7 +205,9 @@ export function DriverDocSlot({
         <Modal
           open={viewing}
           onClose={() => setViewing(false)}
-          title={staged ? `${label} (not saved yet)` : label}
+          title={
+            staged ? `${label} (not saved yet)` : removing ? `${label} (will be removed)` : label
+          }
           width={960}
           footer={
             <>

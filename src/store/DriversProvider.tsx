@@ -31,6 +31,7 @@ interface DriversStore {
   update: (id: string, patch: DriverPatch) => Promise<DriverDetail>;
   remove: (id: string) => Promise<void>;
   uploadDocument: (id: string, kind: DriverDocKind, file: File) => Promise<DriverDocuments>;
+  removeDocument: (id: string, kind: DriverDocKind) => Promise<DriverDocuments>;
 }
 
 const DriversContext = createContext<DriversStore | null>(null);
@@ -74,6 +75,13 @@ export function DriversProvider({ children }: { children: ReactNode }) {
     onSuccess: (_d, vars) => invalidate(vars.id),
   });
 
+  const { mutateAsync: removeDocument } = useMutation({
+    mutationFn: ({ id, kind }: { id: string; kind: DriverDocKind }) =>
+      api.deleteDriverDocument(id, kind),
+    // Same reason as the upload: a removed photo must leave the roster too.
+    onSuccess: (_d, vars) => invalidate(vars.id),
+  });
+
   const value = useMemo<DriversStore>(
     () => ({
       drivers: query.data?.data ?? [],
@@ -83,8 +91,9 @@ export function DriversProvider({ children }: { children: ReactNode }) {
       update: (id, patch) => update({ id, patch }),
       remove: (id) => remove(id),
       uploadDocument: (id, kind, file) => uploadDocument({ id, kind, file }),
+      removeDocument: (id, kind) => removeDocument({ id, kind }),
     }),
-    [query.data, query.isPending, query.error, create, update, remove, uploadDocument],
+    [query.data, query.isPending, query.error, create, update, remove, uploadDocument, removeDocument],
   );
 
   return <DriversContext.Provider value={value}>{children}</DriversContext.Provider>;
