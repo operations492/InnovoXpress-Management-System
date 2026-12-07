@@ -236,7 +236,7 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions, custom
       <Card title="Shipment">
         <Stack>
           {/*
-            A whole row of its own: the picker opens into a list and a search,
+            A whole row of its own: a one-line search-and-dropdown box (plus the inline new-customer form when used),
             which a fifth of the row could not hold. Read-only once the order has
             moved, like the rest of an order that can no longer be edited.
           */}

@@ -76,10 +76,14 @@ function Harness(props: { initial?: Partial<TaskFormValues>; locked?: boolean })
   );
 }
 
-/** Picks a customer from the picker's first list (the reference customers). */
+/** The customer field, closed: one line naming who is picked. */
+const customerField = () => screen.getByRole('button', { name: /^Customer:/ });
+
+/** Opens the customer dropdown and picks from its first list (the reference customers). */
 async function pickCustomer(name: string) {
-  const list = screen.getByRole('group', { name: 'Customers' });
-  fireEvent.click(await within(list).findByText(name));
+  fireEvent.click(customerField());
+  const list = await screen.findByRole('listbox', { name: 'Customers' });
+  fireEvent.click(await within(list).findByRole('option', { name: new RegExp(`^${name}`) }));
 }
 
 const senderName = () => screen.getByPlaceholderText('Sender name') as HTMLInputElement;
@@ -126,13 +130,13 @@ describe('the customer field', () => {
   it("opens an order's customer by id, with its code from the reference list", () => {
     render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} />);
     expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
-    expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy();
+    expect(customerField()).toBeEnabled();
   });
 
   it('is read-only on an order that can no longer be edited', () => {
     render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} locked />);
     expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
-    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+    expect(customerField()).toBeDisabled();
   });
 
   it("says when an order's customer is no longer active, without clearing or blocking it", () => {
