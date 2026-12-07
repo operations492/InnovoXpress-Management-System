@@ -7,6 +7,9 @@
  * save it (a quick quote, its own lineage — each later save is the next
  * version), or hand it to the New consignment window. Handing over does not
  * save a quick quote: the order window saves the quote with the order.
+ *
+ * The customer is required, as on every order — there is no walk-in. A caller
+ * who is not on file yet is added in place with "+ New customer".
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -79,11 +82,11 @@ function pinnedAddress(a: AddressValue): QuoteAddressPayload | null {
 
 /** The same rules as `quoteInputsFromForm`: the drop is non-null once pinned, its postcode possibly ''. */
 function inputsOf(l: LeftColumn): QuoteInputs {
-  const client = l.customer?.kind === 'CLIENT' ? l.customer : null;
   const drop = pinnedAddress(l.drop);
   return {
-    clientId: client?.id ?? null,
-    clientName: client?.name ?? 'Walk-in',
+    // null until a customer is picked; the quote then lists "Customer" as missing.
+    clientId: l.customer?.id ?? null,
+    clientName: l.customer?.name ?? '',
     serviceLevelId: l.serviceLevelId,
     additionalServiceIds: [...l.additionalServiceIds],
     pickup: pinnedAddress(l.pickup),
@@ -128,7 +131,7 @@ function estimateOf(calc: QuoteCalcDto, inputs: QuoteInputs, saved: SavedRef | n
   const facts: [string, string][] = [];
   if (saved) facts.push(['Quote', `${saved.ref} v${saved.version}`]);
   facts.push(['Date', when(new Date().toISOString())]);
-  facts.push(['Customer', calc.client.walkIn ? 'Walk-in' : calc.client.name]);
+  facts.push(['Customer', calc.client.name]);
   facts.push(['Service level', calc.serviceLevel.name]);
   facts.push(['Pickup', addressLine(inputs.pickup)]);
   facts.push(['Drop', addressLine(inputs.drop)]);
@@ -266,11 +269,10 @@ export function QuickQuoteModal({ open, onClose, onCreateOrder, initialQuoteId =
           return;
         }
         const seeded = draftFromStoredQuote(q);
-        const walkIn = q.client.code === 'WLK' || q.client.id === null;
         const next: LeftColumn = {
-          customer: walkIn
-            ? { kind: 'WALK_IN' }
-            : { kind: 'CLIENT', id: q.client.id as string, name: q.client.name, code: q.client.code, phone: null },
+          // A customer deleted since leaves no id: the quote reopens with none
+          // picked, and a real one must be chosen before it can be priced again.
+          customer: q.client.id ? { id: q.client.id, name: q.client.name, code: q.client.code, phone: null } : null,
           serviceLevelId: q.serviceLevel.id ?? '',
           additionalServiceIds: [...q.additionalServiceIds],
           pickup: addressValueOf(q.pickup),
@@ -343,7 +345,7 @@ export function QuickQuoteModal({ open, onClose, onCreateOrder, initialQuoteId =
     const onScreen = { inputs, draft: quote.draft, total: calc.final.total, source: savedCurrent };
     setCreating(true);
     try {
-      // A customer added a moment ago must already be in the order's Client list.
+      // A customer added a moment ago must already be in the order's customer list.
       await qc.refetchQueries({ queryKey: REFERENCE_KEY });
     } catch {
       // The order window still opens; the list catches up on its own.
@@ -376,7 +378,7 @@ export function QuickQuoteModal({ open, onClose, onCreateOrder, initialQuoteId =
     printHtml(estimateHtml(estimateOf(calc, inputs, savedCurrent)));
   };
 
-  const clientId = left.customer?.kind === 'CLIENT' ? left.customer.id : null;
+  const clientId = left.customer?.id ?? null;
 
   return (
     <>
@@ -422,7 +424,7 @@ export function QuickQuoteModal({ open, onClose, onCreateOrder, initialQuoteId =
 
           <div className="grid gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-3">
-              <Labeled label="Customer">
+              <Labeled label="Customer" required>
                 <CustomerPicker value={left.customer} onChange={set('customer')} />
               </Labeled>
               <Labeled label="Service level" required>

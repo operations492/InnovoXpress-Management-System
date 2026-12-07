@@ -462,9 +462,8 @@ export interface ConsignmentDto {
   id: string;
   orderNo: string;
   clientReference: string | null;
+  /** Every order belongs to a real customer; show `client.name`. */
   client: ClientDto;
-  /** The typed customer on a Walk-in order; null otherwise. Show `customerName ?? client.name`. */
-  customerName: string | null;
   driver: { id: string; name: string; code: string | null; mobile: string | null } | null;
   status: string;
   statusLabel: string;
@@ -2179,7 +2178,8 @@ export interface WaitingTermsDto {
 export interface QuoteCalcDto {
   inputsKey: string;
   calcHash: string;
-  client: { id: string | null; name: string; code: string; taxExempt: boolean; walkIn: boolean };
+  /** Always a real, existing customer: a quote cannot be priced without one. */
+  client: { id: string; name: string; code: string; taxExempt: boolean };
   serviceLevel: { id: string; name: string };
   match: QuoteMatchDto;
   distance: QuoteDistanceDto;
@@ -2229,6 +2229,7 @@ export interface StoredQuoteDto {
   orderNo: string | null;
   fromQuickQuote: boolean;
   sourceQuoteId: string | null;
+  /** A snapshot: `id` is null only when the customer has since been deleted. */
   client: { id: string | null; name: string; code: string; taxExempt: boolean };
   serviceLevel: { id: string | null; name: string };
   /** Non-After-Hour services (for re-opening). */
@@ -2424,8 +2425,8 @@ export interface QuoteAddressPayload {
   lng: number;
 }
 export interface CalculateQuotePayload {
-  /** null = Walk-in. */
-  clientId: string | null;
+  /** The customer being quoted. Required: an existing, active client. */
+  clientId: string;
   serviceLevelId: string;
   additionalServiceIds: string[];
   pickup: QuoteAddressPayload;

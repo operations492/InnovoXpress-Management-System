@@ -73,6 +73,12 @@ export const taskFormSchema = z.object({
   taskType: taskTypeEnum,
   priority: priorityEnum,
   externalId: z.string().trim().max(64),
+  /**
+   * The customer's id — required. Every order belongs to a real, active
+   * customer; there is no walk-in. Picked (or added in place) with CustomerPicker.
+   */
+  clientId: z.string().min(1, 'Pick a customer'),
+  /** The picked customer's name, for display only. Never sent to the API. */
   merchant: z.string(),
   /** A service_levels row id. Required on create; the API validates the id itself. */
   serviceLevelId: z.string(),
@@ -122,8 +128,8 @@ export const EMPTY_TASK_FORM: TaskFormValues = {
   taskType: 'Pickup & Delivery',
   priority: 'Normal',
   externalId: '',
-  // Blank, not a sentinel: the box is free text now, and a blank is a real
-  // answer (a Walk-in order with no name).
+  // No customer yet: the form will not save until one is picked.
+  clientId: '',
   merchant: '',
   serviceLevelId: '',
   description: '',
@@ -151,16 +157,19 @@ export const EMPTY_TASK_FORM: TaskFormValues = {
   additionalServices: [],
 };
 
-/** The sentinel shown when no client is chosen. Never sent to the API. */
-export const NO_CLIENT = 'Client not selected';
+/** The edit window's one required check: an order cannot lose its customer. */
+export function customerMissing(v: Pick<TaskFormValues, 'clientId'>): string[] {
+  return v.clientId ? [] : ['Customer'];
+}
 
 /**
  * Fields the backend requires. Checked before submit so the operator sees a
  * plain-language message instead of a 400 from the server.
  */
 export function missingRequired(v: TaskFormValues): string[] {
-  const missing: string[] = [];
-  // No client is required: an unpicked order is filed under Walk-in.
+  // The customer first, as on the form: every order belongs to a real one. The
+  // edit window runs customerMissing on its own.
+  const missing: string[] = [...customerMissing(v)];
   // Required on create only: this runs for the new-order card, not the edit
   // modal, so an older order saved without a level can still be edited.
   if (!v.serviceLevelId) missing.push('Service level');

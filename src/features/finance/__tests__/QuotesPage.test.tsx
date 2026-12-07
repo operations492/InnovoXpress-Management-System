@@ -89,9 +89,9 @@ describe('QuotesPage', () => {
           count: 2,
           items: [
             {
-              key: 'Walk-in',
-              label: 'Walk-in',
-              hint: 'Create a rate card for Walk-in.',
+              key: 'Jane Doe',
+              label: 'Jane Doe',
+              hint: 'Create a rate card for Jane Doe.',
               count: 2,
               lastAt: '2026-12-01T15:00:00.000Z',
               lastQuoteId: 'q1',
@@ -104,7 +104,7 @@ describe('QuotesPage', () => {
     renderPage();
     await userEvent.click(screen.getByRole('tab', { name: 'Rate card gaps' }));
     expect(await screen.findByText('Customer has no rate card · 2')).toBeInTheDocument();
-    expect(screen.getByText('Create a rate card for Walk-in.')).toBeInTheDocument();
+    expect(screen.getByText('Create a rate card for Jane Doe.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'last Q-000042' })).toBeInTheDocument();
   });
 

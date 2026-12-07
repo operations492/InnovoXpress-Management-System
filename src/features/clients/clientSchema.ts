@@ -65,7 +65,7 @@ export const clientFormSchema = z
       .regex(CODE_RE, 'Code must be 2-6 letters or digits'),
     contactName: z.string().trim().max(120),
     phone: z.string().trim().max(40),
-    /** MAIN email: where invoices are sent. Required (see below) except for Walk-in. */
+    /** MAIN email: where invoices are sent. Required (see below) for every customer. */
     email: z
       .string()
       .trim()
@@ -91,7 +91,7 @@ export const clientFormSchema = z
     lng: z.number().nullable(),
     instructions: z.string().trim().max(500),
   })
-  .refine((v) => v.email !== '' || v.code.trim().toUpperCase() === 'WLK', {
+  .refine((v) => v.email !== '', {
     message: 'Main email is required — invoices are sent to it',
     path: ['email'],
   })

@@ -68,6 +68,9 @@ export interface Task {
   driverId: string;
   driverAssigned: boolean;
 
+  /** The customer's id. Every order has one: there is no walk-in. */
+  clientId: string;
+  /** The customer's name (`client.name`), for display and search. */
   merchant: string;
   /** Service level row id, '' when none — the form and the payload speak in ids. */
   serviceLevelId: string;

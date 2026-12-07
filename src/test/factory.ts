@@ -15,6 +15,7 @@ export function makeTask(partial: Partial<Task> = {}): Task {
     driver: '',
     driverId: '',
     driverAssigned: false,
+    clientId: 'client-mini-mart',
     merchant: 'Mini Mart',
     serviceLevelId: '',
     serviceLevel: '',

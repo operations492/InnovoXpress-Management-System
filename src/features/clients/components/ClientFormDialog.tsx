@@ -170,7 +170,7 @@ export function ClientFormDialog({
         <Section title="Invoice emails">
           <Field
             label="Main email"
-            required={v.code.trim().toUpperCase() !== 'WLK'}
+            required
             error={errors.email?.message}
             hint="Invoices are sent to this address — picked automatically when you send one."
           >

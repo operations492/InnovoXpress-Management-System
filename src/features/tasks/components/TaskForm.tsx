@@ -37,11 +37,17 @@
  * `consignment_services` and are priced from the customer's rate card when the
  * job is invoiced. The list is per-customer for that reason.
  *
+ * **The customer is required, and real.** There is no walk-in: every order
+ * belongs to an existing customer, picked (or added in place with
+ * "+ New customer") through the same CustomerPicker Quick quote uses, and the
+ * form holds its id. It is the first thing on the form and the first thing the
+ * "Still needed" list asks for.
+ *
  * Field *keys* are unchanged from the schema; only labels + arrangement follow
  * the Iris vocabulary. The items grid is injected full-width below via
  * `itemsSlot` (real composition).
  */
-import type { ChangeEvent, ReactNode } from 'react';
+import { useState, type ChangeEvent, type ReactNode } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Card, Input, Select, Textarea } from '@/ui';
 import { cn } from '@/lib/utils';
@@ -51,6 +57,7 @@ import { AddressField } from './AddressAutocomplete';
 import { ClientServicesField } from './ClientServicesField';
 import { ServiceLevelField } from './ServiceLevelField';
 import { DateTimeField } from './DateTimeField';
+import { CustomerPicker, type PickedCustomer } from '@/features/quotes/components/CustomerPicker';
 
 /**
  * One option, deliberately.
@@ -77,17 +84,28 @@ const WIDE_ON_PHONE = 'col-span-2 @md:col-span-1';
 function Field({
   label,
   required,
+  group,
   className,
   children,
 }: {
   label?: string;
   /** Marks the field the backend will reject if left empty. */
   required?: boolean;
+  /**
+   * A composite control (several buttons and inputs) rather than one input. It
+   * must not sit inside a <label>: a click on the label's text would be
+   * forwarded to its first button.
+   */
+  group?: boolean;
   className?: string;
   children: ReactNode;
 }) {
+  const Root = group ? 'div' : 'label';
   return (
-    <label className={cn('flex min-w-0 flex-col gap-1.5', className)}>
+    <Root
+      className={cn('flex min-w-0 flex-col gap-1.5', className)}
+      {...(group ? { role: 'group', 'aria-label': label } : {})}
+    >
       {label && (
         <span className="text-xs font-medium text-muted-foreground">
           {label}
@@ -104,7 +122,7 @@ function Field({
         </span>
       )}
       {children}
-    </label>
+    </Root>
   );
 }
 
@@ -149,11 +167,13 @@ interface TaskFormProps {
   form: UseFormReturn<TaskFormValues>;
   itemsSlot?: ReactNode;
   /**
-   * Real clients from the API. Used for the Client dropdown and to find the
-   * picked client's id (for its rate card's services and service levels).
-   * Picking one no longer touches the sender; the address is billing-only.
+   * Active customers from the API (/api/reference). Used to show a preselected
+   * customer's code; the picker itself lists and searches customers on its own.
+   * Picking one never touches the sender.
    */
   clients?: readonly ClientRefDto[];
+  /** The order can no longer be edited: show its customer, read-only. */
+  customerLocked?: boolean;
   /**
    * Active service levels as {value: id, label: name}. The select renders only
    * when this is given, so a screen that has not adopted it shows nothing new.
@@ -161,18 +181,33 @@ interface TaskFormProps {
   serviceLevelOptions?: readonly { value: string; label: string }[];
 }
 
-export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: TaskFormProps) {
-  /*
-   * Real customers only. The built-in Walk-in account (code WLK) is left out
-   * because the blank "Walk-in" choice already means exactly that — listing
-   * both would offer two names for one choice.
-   */
-  const clientNames = (clients ?? []).filter((c) => c.code !== 'WLK').map((c) => c.name);
-
+export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions, customerLocked = false }: TaskFormProps) {
   const { watch, setValue } = form;
   const v = watch();
 
-  const pickedClientId = clients?.find((c) => c.name === v.merchant)?.id ?? null;
+  const pickedClientId = v.clientId || null;
+
+  /*
+   * What the picker shows. The form holds the id and the name; the code comes
+   * from the reference list. The last pick is kept whole so a customer added a
+   * moment ago shows its code and phone before the reference list catches up.
+   */
+  const [lastPicked, setLastPicked] = useState<PickedCustomer | null>(null);
+  const ref = clients?.find((c) => c.id === v.clientId);
+  const customer: PickedCustomer | null = !v.clientId
+    ? null
+    : lastPicked?.id === v.clientId
+      ? lastPicked
+      : { id: v.clientId, name: ref?.name ?? v.merchant, code: ref?.code ?? null };
+  /** Red once the operator has started on the order without picking anyone. */
+  const customerInvalid = !v.clientId && form.formState.isDirty;
+  /**
+   * An order whose customer was deactivated after it was logged. It still saves
+   * unchanged (the server re-checks only a change of customer), so this informs
+   * rather than blocks. Never for a pick just made: that may not be in the list yet.
+   */
+  const customerInactive =
+    !!v.clientId && !!clients?.length && !ref && lastPicked?.id !== v.clientId && !customerLocked;
 
 
   const text = (name: keyof TaskFormValues) => ({
@@ -182,15 +217,17 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
   });
 
   /**
-   * Picking a client records who the order is for, and nothing else.
+   * Picking a customer records who the order is for, and nothing else.
    *
    * It used to copy the client's stored address into the sender. That was taken
    * out on purpose: the pickup is often not the client's own depot, and a
    * prefilled sender was easy to save without noticing it was the wrong place.
    * The sender is now always entered for the order itself.
    */
-  const pickClient = (e: ChangeEvent<HTMLSelectElement>) => {
-    setValue('merchant', e.target.value, { shouldDirty: true });
+  const pickCustomer = (c: PickedCustomer) => {
+    setLastPicked(c);
+    setValue('clientId', c.id, { shouldDirty: true });
+    setValue('merchant', c.name, { shouldDirty: true });
   };
 
   return (
@@ -198,26 +235,30 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions }: Task
       {/* -------- Shipment -------- */}
       <Card title="Shipment">
         <Stack>
-          <div className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-5">
+          {/*
+            A whole row of its own: the picker opens into a list and a search,
+            which a fifth of the row could not hold. Read-only once the order has
+            moved, like the rest of an order that can no longer be edited.
+          */}
+          <Field label="Customer" required group>
+            <CustomerPicker
+              value={customer}
+              onChange={pickCustomer}
+              invalid={customerInvalid}
+              disabled={customerLocked}
+            />
+            {customerInactive && (
+              <p className="text-xs text-muted-foreground" data-testid="customer-inactive">
+                No longer an active customer. The order keeps them unless you change it.
+              </p>
+            )}
+          </Field>
+          <div className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-4">
             <Field label="Type">
               <Select options={TYPE_OPTIONS} {...text('taskType')} />
             </Field>
             <Field label="Priority">
               <Select options={PRIORITY_OPTIONS} {...text('priority')} />
-            </Field>
-            {/*
-              A real customer, or "Walk-in". Nothing can be typed: an order
-              either belongs to a customer that exists or to none, and "none" is
-              filed under the built-in Walk-in account so it still gets an order
-              number. A Walk-in order reopened here shows "Walk-in".
-            */}
-            <Field label="Client" className={WIDE_ON_PHONE}>
-              <Select
-                placeholder="Walk-in"
-                options={clientNames}
-                value={clientNames.includes(v.merchant) ? v.merchant : ''}
-                onChange={pickClient}
-              />
             </Field>
             {serviceLevelOptions && (
               <Field label="Service level" required className={WIDE_ON_PHONE}>

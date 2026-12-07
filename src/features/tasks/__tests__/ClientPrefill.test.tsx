@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import type { ReactNode } from 'react';
 
 import { EMPTY_TASK_FORM, type TaskFormValues } from '@/domain/schemas';
 import { api, type ClientRefDto } from '@/lib/api';
+import { ToastProvider } from '@/components/Toast';
 
 /**
+ * The customer is picked with CustomerPicker (there is no walk-in), and the
+ * form holds its id.
+ *
  * Picking a client must NOT touch the sender. It used to copy the client's
  * stored address in; that was removed on purpose, because the pickup is often
  * somewhere else and a prefilled sender was easy to save by mistake. These
@@ -47,31 +51,35 @@ const DARAZ: ClientRefDto = {
 
 const NO_ADDRESS: ClientRefDto = { id: 'c2', name: 'Apple Express', code: 'APX', address: null };
 
-function Form() {
-  const form = useForm<TaskFormValues>({ defaultValues: EMPTY_TASK_FORM });
-  return <TaskForm form={form} clients={[DARAZ, NO_ADDRESS]} />;
+function Form({ initial, locked }: { initial?: Partial<TaskFormValues>; locked?: boolean }) {
+  const form = useForm<TaskFormValues>({ defaultValues: { ...EMPTY_TASK_FORM, ...initial } });
+  return (
+    <>
+      <TaskForm form={form} clients={[DARAZ, NO_ADDRESS]} customerLocked={locked} />
+      <output data-testid="client-id">{form.watch('clientId')}</output>
+      <output data-testid="merchant">{form.watch('merchant')}</output>
+    </>
+  );
 }
 
 // TaskForm's services field (ClientServicesField) runs a query once a client is
 // picked, so the form needs a QueryClient. A fresh one per render keeps cache
 // out of the second case.
-function Harness() {
+function Harness(props: { initial?: Partial<TaskFormValues>; locked?: boolean }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
-      <Form />
+      <ToastProvider>
+        <Form {...props} />
+      </ToastProvider>
     </QueryClientProvider>
   );
 }
 
-function clientSelect(): HTMLSelectElement {
-  const found = screen
-    .getAllByRole('combobox')
-    .find((el) =>
-      Array.from(el.querySelectorAll('option')).some((o) => o.textContent === 'Daraz'),
-    );
-  if (!found) throw new Error('client select not found');
-  return found as HTMLSelectElement;
+/** Picks a customer from the picker's first list (the reference customers). */
+async function pickCustomer(name: string) {
+  const list = screen.getByRole('group', { name: 'Customers' });
+  fireEvent.click(await within(list).findByText(name));
 }
 
 const senderName = () => screen.getByPlaceholderText('Sender name') as HTMLInputElement;
@@ -80,6 +88,7 @@ const senderName = () => screen.getByPlaceholderText('Sender name') as HTMLInput
 const unpinned = () => screen.queryAllByText('No map pin yet — required');
 
 let servicesSpy: { mockRestore: () => void } | undefined;
+let referenceSpy: { mockRestore: () => void } | undefined;
 
 beforeEach(() => {
   // The services lookup is not what this file tests; keep it off the network.
@@ -89,23 +98,67 @@ beforeEach(() => {
     services: [],
     serviceLevels: [],
   });
+  // The picker's first list is the active customers from /api/reference.
+  referenceSpy = vi
+    .spyOn(api, 'reference')
+    .mockResolvedValue({ clients: [DARAZ, NO_ADDRESS], drivers: [], serviceLevels: [] } as never);
 });
 
 afterEach(() => {
   cleanup();
   servicesSpy?.mockRestore();
+  referenceSpy?.mockRestore();
+});
+
+describe('the customer field', () => {
+  it('offers no Walk-in, and a pick stores the id and the name', async () => {
+    render(<Harness />);
+    expect(screen.queryByText(/walk-in/i)).toBeNull();
+    expect(screen.getByTestId('client-id').textContent).toBe('');
+
+    await pickCustomer('Daraz');
+
+    expect(screen.getByTestId('client-id').textContent).toBe('c1');
+    expect(screen.getByTestId('merchant').textContent).toBe('Daraz');
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Daraz (DRZ)');
+  });
+
+  it("opens an order's customer by id, with its code from the reference list", () => {
+    render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} />);
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
+    expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy();
+  });
+
+  it('is read-only on an order that can no longer be edited', () => {
+    render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} locked />);
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+  });
+
+  it("says when an order's customer is no longer active, without clearing or blocking it", () => {
+    // c9 is not in the active reference list: deactivated after the order was logged.
+    render(<Harness initial={{ clientId: 'c9', merchant: 'Old Customer' }} />);
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Old Customer');
+    expect(screen.getByTestId('customer-inactive')).toBeTruthy();
+    expect(screen.getByTestId('client-id').textContent).toBe('c9');
+  });
+
+  it('shows no inactive note for an active customer', () => {
+    render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} />);
+    expect(screen.queryByTestId('customer-inactive')).toBeNull();
+  });
 });
 
 describe('picking a client leaves the sender alone', () => {
-  it('copies nothing from a client that has a full stored address', () => {
+  it('copies nothing from a client that has a full stored address', async () => {
     render(<Harness />);
     expect(senderName().value).toBe('');
     // Neither end is pinned yet.
     expect(unpinned().length).toBe(2);
 
-    fireEvent.change(clientSelect(), { target: { value: 'Daraz' } });
+    await pickCustomer('Daraz');
 
-    expect(clientSelect().value).toBe('Daraz');
+    expect(screen.getByTestId('client-id').textContent).toBe('c1');
     expect(senderName().value).toBe('');
     // Sender and recipient both have a "Phone" box; the sender's comes first.
     const [senderPhone] = screen.getAllByPlaceholderText('Phone') as HTMLInputElement[];
@@ -115,13 +168,13 @@ describe('picking a client leaves the sender alone', () => {
     expect(unpinned().length).toBe(2);
   });
 
-  it('leaves a typed sender alone when the client has no stored address', () => {
+  it('leaves a typed sender alone when the client has no stored address', async () => {
     render(<Harness />);
     fireEvent.change(senderName(), { target: { value: 'Bob on the dock' } });
 
-    fireEvent.change(clientSelect(), { target: { value: 'Apple Express' } });
+    await pickCustomer('Apple Express');
 
     expect(senderName().value).toBe('Bob on the dock');
-    expect(clientSelect().value).toBe('Apple Express');
+    expect(screen.getByTestId('client-id').textContent).toBe('c2');
   });
 });

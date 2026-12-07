@@ -14,7 +14,7 @@
 import type { ConsignmentDto, ItemDto, TimelineDto } from '@/lib/api';
 import type { HistoryEvent, Task, TaskItem, TaskPriority, TaskType } from './types';
 import type { TaskStatus } from './status';
-import { NO_CLIENT, type TaskFormValues } from './schemas';
+import type { TaskFormValues } from './schemas';
 import { cubicOf } from './derive';
 import { wallToMoment, zonedParts } from './businessTime';
 
@@ -151,9 +151,8 @@ export interface SummaryRow {
   id: string;
   orderNo: string;
   clientReference: string | null;
+  /** Every order belongs to a real customer; there is no walk-in. */
   client: { id: string; name: string; code: string };
-  /** The typed customer on a Walk-in order; null otherwise. */
-  customerName: string | null;
   driver: { id: string; name: string } | null;
   serviceLevel: { id: string; name: string } | null;
   status: string;
@@ -189,7 +188,7 @@ function baseTask(src: {
   id: string;
   orderNo: string;
   clientReference: string | null;
-  clientName: string;
+  client: { id: string; name: string };
   serviceLevel: { id: string; name: string } | null;
   driverName: string | null;
   driverId: string | null;
@@ -225,7 +224,8 @@ function baseTask(src: {
     driver: src.driverName ?? '',
     driverId: src.driverId ?? '',
     driverAssigned: !!src.driverName,
-    merchant: src.clientName,
+    clientId: src.client.id,
+    merchant: src.client.name,
     serviceLevelId: src.serviceLevel?.id ?? '',
     serviceLevel: src.serviceLevel?.name ?? '',
     description: src.generalNote ?? '',
@@ -254,8 +254,7 @@ export function summaryToTask(row: SummaryRow): Task {
       id: row.id,
       orderNo: row.orderNo,
       clientReference: row.clientReference,
-      // A Walk-in order shows the name the operator typed, not "Walk-in".
-      clientName: row.customerName ?? row.client.name,
+      client: row.client,
       serviceLevel: row.serviceLevel,
       driverName: row.driver?.name ?? null,
       driverId: row.driver?.id ?? null,
@@ -302,7 +301,7 @@ export function detailToTask(dto: ConsignmentDto): Task {
       id: dto.id,
       orderNo: dto.orderNo,
       clientReference: dto.clientReference,
-      clientName: dto.customerName ?? dto.client.name,
+      client: dto.client,
       serviceLevel: dto.serviceLevel,
       driverName: dto.driver?.name ?? null,
       driverId: dto.driver?.id ?? null,
@@ -352,15 +351,17 @@ export class MappingError extends Error {}
 /**
  * Build the create/update payload.
  *
- * `clients` resolves the form's client NAME to the id the API expects. Client
- * names are unique in the database, so the lookup is unambiguous.
+ * The customer travels as its id, always — on create and on update alike, so
+ * changing the picker moves the order. There is no walk-in and no typed name:
+ * an order with no customer is refused here rather than sent to be refused by
+ * the server (the form already blocks it; this is the last guard).
  */
-export function toConsignmentPayload(
-  values: TaskFormValues,
-  items: TaskItem[],
-  clients: Array<{ id: string; name: string }>,
-) {
+export function toConsignmentPayload(values: TaskFormValues, items: TaskItem[]) {
+  const clientId = values.clientId.trim();
+  if (!clientId) throw new MappingError('Pick a customer for this order.');
+
   const payload: Record<string, unknown> = {
+    clientId,
     taskType: taskTypeToWire(values.taskType),
     priority: priorityToWire(values.priority),
     sender: {
@@ -420,15 +421,6 @@ export function toConsignmentPayload(
   if (pickupBefore) payload.pickupBefore = pickupBefore;
   if (deliverAfter) payload.deliverAfter = deliverAfter;
   if (deliverBefore) payload.deliverBefore = deliverBefore;
-
-  // The Client dropdown offers real customers or "Walk-in". A picked customer
-  // sends its id; "Walk-in" sends customerName: null, which the API files
-  // under the built-in Walk-in account so the order still gets a number. Sent
-  // on create and update alike, so changing the dropdown moves the order.
-  const name = values.merchant === NO_CLIENT ? '' : values.merchant.trim();
-  const client = name ? clients.find((c) => c.name === name) : undefined;
-  if (client) payload.clientId = client.id;
-  else payload.customerName = name || null;
 
   return payload;
 }

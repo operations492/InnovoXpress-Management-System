@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { EMPTY_ITEM, EMPTY_TASK_FORM, itemFormSchema, missingRequired } from '../schemas';
+import {
+  EMPTY_ITEM,
+  EMPTY_TASK_FORM,
+  customerMissing,
+  itemFormSchema,
+  missingRequired,
+  taskFormSchema,
+} from '../schemas';
 
 const item = (over: Partial<typeof EMPTY_ITEM> = {}) => ({
   ...EMPTY_ITEM,
@@ -77,9 +84,10 @@ describe('item description', () => {
 });
 
 describe('consignment required fields', () => {
-  it('lists everything missing on an empty form', () => {
-    // No 'Client': an order with no picked client is filed under Walk-in.
+  it('lists everything missing on an empty form, the customer first', () => {
+    // There is no walk-in: every order belongs to a real customer.
     expect(missingRequired(EMPTY_TASK_FORM)).toEqual([
+      'Customer',
       'Service level',
       'Sender name',
       'Pickup address',
@@ -92,10 +100,11 @@ describe('consignment required fields', () => {
     ]);
   });
 
-  it('is satisfied once all ten are supplied', () => {
+  it('is satisfied once all eleven are supplied', () => {
     expect(
       missingRequired({
         ...EMPTY_TASK_FORM,
+        clientId: 'c-daraz',
         merchant: 'Daraz',
         serviceLevelId: 'sl-express',
         requester: 'Sender A',
@@ -117,6 +126,7 @@ describe('consignment required fields', () => {
     // the pin. Text alone must not be enough, or the order is unmappable.
     const missing = missingRequired({
       ...EMPTY_TASK_FORM,
+      clientId: 'c-daraz',
       merchant: 'Daraz',
       serviceLevelId: 'sl-express',
       requester: 'Sender A',
@@ -131,7 +141,25 @@ describe('consignment required fields', () => {
 
   it('treats whitespace as missing', () => {
     expect(
-      missingRequired({ ...EMPTY_TASK_FORM, merchant: 'Daraz', requester: '   ' }),
+      missingRequired({ ...EMPTY_TASK_FORM, clientId: 'c-daraz', merchant: 'Daraz', requester: '   ' }),
     ).toContain('Sender name');
+  });
+
+  it('asks for a customer even when a name is set but no id (a typed name is not a customer)', () => {
+    expect(missingRequired({ ...EMPTY_TASK_FORM, merchant: 'Somebody' })[0]).toBe('Customer');
+  });
+});
+
+describe('the customer is required on edit too', () => {
+  it('customerMissing asks only for the customer', () => {
+    expect(customerMissing({ clientId: '' })).toEqual(['Customer']);
+    expect(customerMissing({ clientId: 'c-daraz' })).toEqual([]);
+  });
+
+  it('the form schema refuses a blank customer', () => {
+    const res = taskFormSchema.safeParse(EMPTY_TASK_FORM);
+    expect(res.success).toBe(false);
+    expect(res.error?.issues.find((i) => i.path[0] === 'clientId')?.message).toBe('Pick a customer');
+    expect(taskFormSchema.safeParse({ ...EMPTY_TASK_FORM, clientId: 'c-daraz' }).success).toBe(true);
   });
 });

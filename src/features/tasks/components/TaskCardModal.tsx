@@ -10,11 +10,12 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, Checkbox, Icon, Modal, Popover, StatusChip, Tabs } from '@/ui';
-import { taskFormSchema } from '@/domain/schemas';
+import { customerMissing, taskFormSchema } from '@/domain/schemas';
 import type { TaskFormValues } from '@/domain/schemas';
 import { defaultWindows, EMPTY_TASK_FORM } from '@/domain/schemas';
 import { taskToFormValues } from '@/domain/mutations';
 import type { Task, TaskItem } from '@/domain/types';
+import { isEditable } from '@/domain/status';
 import { useToast } from '@/components/Toast';
 import { useItemsEditor } from '../hooks/useItemsEditor';
 import { TaskForm } from './TaskForm';
@@ -141,6 +142,12 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
     if (key === 'quote') setQuoteTouched(true);
   };
 
+  /**
+   * The edit window's own required check. It does not run missingRequired (an
+   * older order saved without a level must still be editable), but an order can
+   * never be saved without a customer: there is no walk-in to fall back on.
+   */
+  const orderBlockers = customerMissing(values);
   const canTick = quoteAvailable && quote.calc !== null;
   /** Only while it can still be saved: a quote that became locked is not attempted. */
   const savingQuote = saveQuote && quoteAvailable;
@@ -161,6 +168,7 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
     void qc.invalidateQueries({ queryKey: ['consignment-quotes', task.id] });
 
   const submit = form.handleSubmit(async (formValues) => {
+    if (orderBlockers.length > 0) return;
     // Unticked: exactly what Save & Close always did, then drop the cached quotes.
     if (!savingQuote) {
       void Promise.resolve(onSave(task.id, formValues, items.items)).finally(refreshQuotes);
@@ -235,9 +243,9 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
             onChange={(e) => setSaveQuote(e.target.checked)}
             label={checkboxLabel}
           />
-          {quoteBlocked && (
+          {(orderBlockers.length > 0 || quoteBlocked) && (
             <span className="min-w-0 text-xs text-muted-foreground max-lg:order-first max-lg:basis-full">
-              Still needed: {quote.blockers.join(', ')}
+              Still needed: {[...orderBlockers, ...(quoteBlocked ? quote.blockers : [])].join(', ')}
             </span>
           )}
           <div className="ml-auto flex flex-wrap justify-end gap-2">
@@ -275,7 +283,7 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
               variant="primary"
               size="sm"
               className="max-md:h-9"
-              disabled={quoteBlocked || saving}
+              disabled={orderBlockers.length > 0 || quoteBlocked || saving}
               onClick={submit}
             >
               {saving ? 'Saving…' : 'Save & Close'}
@@ -290,6 +298,7 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
           form={form}
           clients={clients}
           serviceLevelOptions={serviceLevelOptions}
+          customerLocked={!isEditable(task.status)}
           itemsSlot={
             <Card title="Items">
               <ItemsEditor

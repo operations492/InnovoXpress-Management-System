@@ -83,9 +83,10 @@ describe('clientFormSchema', () => {
     expect(clientFormSchema.safeParse({ ...PINNED, email: 'bad' }).success).toBe(false);
   });
 
-  it('requires the main email (invoices go there), except for the Walk-in account', () => {
+  it('requires the main email (invoices go there) for every customer, with no exemption', () => {
     expect(clientFormSchema.safeParse({ ...PINNED, email: '' }).success).toBe(false);
-    expect(clientFormSchema.safeParse({ ...PINNED, code: 'WLK', email: '' }).success).toBe(true);
+    // WLK was once exempt as the built-in Walk-in account; there is no such account now.
+    expect(clientFormSchema.safeParse({ ...PINNED, code: 'WLK', email: '' }).success).toBe(false);
   });
 
   it('accepts a Cc list separated by commas or semicolons, and rejects a bad entry', () => {

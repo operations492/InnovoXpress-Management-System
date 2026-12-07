@@ -40,7 +40,7 @@ function calc(over: Partial<QuoteCalcDto> = {}): QuoteCalcDto {
   return {
     inputsKey: 'k',
     calcHash: 'a'.repeat(64),
-    client: { id: 'cl1', name: 'Apple Express', code: 'APX', taxExempt: false, walkIn: false },
+    client: { id: 'cl1', name: 'Apple Express', code: 'APX', taxExempt: false },
     serviceLevel: { id: 'sl1', name: 'Expedite' },
     match: {
       status: 'MATCHED',
@@ -93,11 +93,11 @@ function calc(over: Partial<QuoteCalcDto> = {}): QuoteCalcDto {
   };
 }
 
-const NO_MATCH_MESSAGE = 'No matching rate card — Walk-in has no rate card';
+const NO_MATCH_MESSAGE = 'No matching rate card — Jane Doe has no rate card';
 function noMatchCalc(): QuoteCalcDto {
   const n = (final: number | null) => ({ card: null, final, changed: false });
   return calc({
-    client: { id: null, name: 'Walk-in', code: 'WLK', taxExempt: false, walkIn: true },
+    client: { id: 'c-jane', name: 'Jane Doe', code: 'JD', taxExempt: false },
     match: {
       status: 'NO_MATCH',
       reasonCode: 'NO_CARD',
@@ -409,9 +409,9 @@ describe('useQuoteDraft', () => {
   it('clears price edits when the customer changes, but not when a reset baseline fills in', async () => {
     calculateQuote.mockResolvedValue(calc());
     const seeded: QuoteDraft = { ...EMPTY_DRAFT, overrides: { base: 90 }, reasons: { base: 'Regular' } };
-    const walkIn: QuoteInputs = { ...INPUTS, clientId: null, clientName: 'Walk-in' };
+    const unpicked: QuoteInputs = { ...INPUTS, clientId: null, clientName: '' };
     const { result, rerender } = renderHook((p: { inputs: QuoteInputs }) => useQuoteDraft({ ...p, enabled: true }), {
-      initialProps: { inputs: walkIn },
+      initialProps: { inputs: unpicked },
     });
 
     // A form that fills in after the open render is not a change.

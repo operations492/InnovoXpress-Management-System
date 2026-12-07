@@ -30,6 +30,8 @@ function form(over: Partial<TaskFormValues> = {}): TaskFormValues {
 }
 
 const PINNED: Partial<TaskFormValues> = {
+  clientId: 'cl1',
+  merchant: 'Apple Express',
   serviceLevelId: 'sl1',
   dispatchAddress: ' 100 City Centre Dr ',
   dispatchCity: 'Mississauga',
@@ -63,7 +65,7 @@ function calc(over: Partial<QuoteCalcDto> = {}): QuoteCalcDto {
   return {
     inputsKey: 'k',
     calcHash: 'a'.repeat(64),
-    client: { id: 'cl1', name: 'Apple Express', code: 'APX', taxExempt: false, walkIn: false },
+    client: { id: 'cl1', name: 'Apple Express', code: 'APX', taxExempt: false },
     serviceLevel: { id: 'sl1', name: 'Expedite' },
     match: {
       status: 'MATCHED',
@@ -113,14 +115,18 @@ function calc(over: Partial<QuoteCalcDto> = {}): QuoteCalcDto {
 }
 
 describe('quoteInputsFromForm', () => {
-  it('reads a walk-in (no matching client) as clientId null', () => {
-    const i = quoteInputsFromForm(form({ ...PINNED, merchant: '' }), CLIENTS);
+  it('reads no customer picked as clientId null, and asks for the customer first', () => {
+    const i = quoteInputsFromForm(form({ ...PINNED, clientId: '', merchant: '' }), CLIENTS);
     expect(i.clientId).toBeNull();
-    expect(i.clientName).toBe('Walk-in');
+    expect(i.clientName).toBe('');
+    expect(missingQuoteInputs(i)).toEqual(['Customer']);
   });
 
-  it('resolves a picked client to its id and name', () => {
-    const i = quoteInputsFromForm(form({ ...PINNED, merchant: 'Daraz', additionalServices: ['lg'] }), CLIENTS);
+  it("reads the form's customer id, with the reference list's current name", () => {
+    const i = quoteInputsFromForm(
+      form({ ...PINNED, clientId: 'cl2', merchant: 'Daraz (old name)', additionalServices: ['lg'] }),
+      CLIENTS,
+    );
     expect(i.clientId).toBe('cl2');
     expect(i.clientName).toBe('Daraz');
     expect(i.serviceLevelId).toBe('sl1');
@@ -136,6 +142,12 @@ describe('quoteInputsFromForm', () => {
     // The form's four windows are mandatory, so both quoted times are set (ISO).
     expect(i.pickupAfter).toMatch(/Z$/);
     expect(i.deliverBefore).toMatch(/Z$/);
+  });
+
+  it("keeps the form's name for a customer not in the reference list yet (just added)", () => {
+    const i = quoteInputsFromForm(form({ ...PINNED, clientId: 'c-new', merchant: 'Jane Doe' }), CLIENTS);
+    expect(i.clientId).toBe('c-new');
+    expect(i.clientName).toBe('Jane Doe');
   });
 
   it('leaves an unpinned pickup null', () => {
@@ -155,8 +167,9 @@ describe('quoteInputsFromForm', () => {
 });
 
 describe('missingQuoteInputs', () => {
-  it('lists in the fixed order', () => {
+  it('lists in the fixed order, the customer first', () => {
     expect(missingQuoteInputs(EMPTY_INPUTS)).toEqual([
+      'Customer',
       'Service level',
       'Pickup address (map pin)',
       'Drop address (map pin)',
@@ -166,6 +179,13 @@ describe('missingQuoteInputs', () => {
       'Drop postcode',
     ]);
     expect(missingQuoteInputs(COMPLETE)).toEqual([]);
+  });
+});
+
+describe('a quote needs a customer', () => {
+  it('cannot build a calculate body without one', () => {
+    expect(() => toCalculatePayload({ ...COMPLETE, clientId: null, clientName: '' }, EMPTY_DRAFT)).toThrow(/Customer/);
+    expect(toCalculatePayload(COMPLETE, EMPTY_DRAFT).clientId).toBe('cl1');
   });
 });
 
@@ -316,19 +336,28 @@ describe('draftFromStoredQuote', () => {
     expect(p.typedKm).toBe(31.5);
   });
 
-  it('reopens a walk-in as clientId null and carries all six values of a NO_MATCH quote', () => {
+  it('carries all six values of a NO_MATCH quote, and keeps its customer', () => {
     const s = stored({
-      client: { id: 'wlk', name: 'Walk-in', code: 'WLK', taxExempt: false },
-      match: { ...calc().match, status: 'NO_MATCH', reasonCode: 'NO_CARD', message: 'No matching rate card — Walk-in has no rate card' },
+      client: { id: 'cl2', name: 'Daraz', code: 'DRZ', taxExempt: false },
+      match: { ...calc().match, status: 'NO_MATCH', reasonCode: 'NO_CARD', message: 'No matching rate card — Daraz has no rate card' },
       changes: [
-        { field: 'base', label: 'Base price', from: null, to: '$60.00', reason: 'No matching rate card — Walk-in has no rate card', automatic: true, impact: null },
+        { field: 'base', label: 'Base price', from: null, to: '$60.00', reason: 'No matching rate card — Daraz has no rate card', automatic: true, impact: null },
       ],
     });
     const { inputs, draft } = draftFromStoredQuote(s);
-    expect(inputs.clientId).toBeNull();
-    expect(inputs.clientName).toBe('Walk-in');
+    expect(inputs.clientId).toBe('cl2');
+    expect(inputs.clientName).toBe('Daraz');
     expect(Object.keys(draft.overrides)).toHaveLength(6);
     expect(draft.reasons).toEqual({});
+  });
+
+  it('reopens a quote whose customer was deleted with no customer, so one must be picked', () => {
+    const { inputs } = draftFromStoredQuote(
+      stored({ client: { id: null, name: 'Gone Ltd', code: 'GON', taxExempt: false } }),
+    );
+    expect(inputs.clientId).toBeNull();
+    expect(inputs.clientName).toBe('');
+    expect(missingQuoteInputs(inputs)[0]).toBe('Customer');
   });
 
   it('seeds an After Hour choice that agreed with the suggestion as null, so new times follow the new suggestion', () => {
@@ -345,17 +374,23 @@ describe('draftFromStoredQuote', () => {
 });
 
 describe('formValuesFromInputs', () => {
-  it('maps addresses and a walk-in, and leaves the windows alone when nothing was quoted', () => {
-    const v = formValuesFromInputs({ ...COMPLETE, clientId: null, clientName: 'Walk-in' });
-    expect(v.merchant).toBe('Client not selected');
+  it('maps the customer and addresses, and leaves the windows alone when nothing was quoted', () => {
+    const v = formValuesFromInputs(COMPLETE);
+    expect(v.clientId).toBe('cl1');
+    expect(v.merchant).toBe('Apple Express');
     expect(v.dest).toBe('1 Yonge St');
     expect(v.destLat).toBe(43.6426);
     expect(v.pickupAfter).toBeUndefined();
-    expect(formValuesFromInputs(COMPLETE).merchant).toBe('Apple Express');
+    // No customer: the order opens with none picked, and will not save until one is.
+    const none = formValuesFromInputs({ ...COMPLETE, clientId: null, clientName: '' });
+    expect(none.clientId).toBe('');
+    expect(none.merchant).toBe('');
+    expect(missingRequired(form(none))[0]).toBe('Customer');
   });
 
-  it("picks the client's current name by id, so a client renamed since the quote is not opened as Walk-in", () => {
+  it("picks the client's current name by id, so a client renamed since the quote opens under its new name", () => {
     const v = formValuesFromInputs(COMPLETE, [{ id: COMPLETE.clientId!, name: 'Apple Express Canada' }]);
+    expect(v.clientId).toBe('cl1');
     expect(v.merchant).toBe('Apple Express Canada');
     // Not in the list (e.g. switched off): the quote's own name is kept.
     expect(formValuesFromInputs(COMPLETE, [{ id: 'other', name: 'Other' }]).merchant).toBe('Apple Express');

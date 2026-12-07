@@ -60,7 +60,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     refetchIntervalInBackground: false,
   });
 
-  const clients = useQuery({
+  // Kept warm for the forms' customer list and service levels. The payload no
+  // longer needs it: the customer travels as the id the picker chose.
+  useQuery({
     queryKey: REFERENCE_KEY,
     queryFn: () => api.reference(),
     staleTime: 5 * 60_000, // clients and drivers barely change
@@ -96,18 +98,13 @@ export function TasksProvider({ children }: { children: ReactNode }) {
 
   const createM = useMutation({
     mutationFn: ({ values, items }: { values: TaskFormValues; items: TaskItem[] }) =>
-      api.createConsignment(
-        toConsignmentPayload(values, items, clients.data?.clients ?? []),
-      ),
+      api.createConsignment(toConsignmentPayload(values, items)),
     onSuccess: invalidateAll,
   });
 
   const updateM = useMutation({
     mutationFn: ({ id, values, items }: { id: string; values: TaskFormValues; items: TaskItem[] }) =>
-      api.updateConsignment(
-        id,
-        toConsignmentPayload(values, items, clients.data?.clients ?? []),
-      ),
+      api.updateConsignment(id, toConsignmentPayload(values, items)),
     onSuccess: invalidateAll,
   });
 
@@ -152,7 +149,7 @@ export function useTasksStore(): TasksStore {
   return ctx;
 }
 
-/** The client list, for the consignment form's Client dropdown. */
+/** Active customers (from /api/reference), for the customer picker's first list. */
 export function useClients() {
   const { data } = useQuery({
     queryKey: REFERENCE_KEY,

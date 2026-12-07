@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import type { ClientSearchDto } from '@/lib/api';
 
 const searchClients = vi.fn();
 const quickCreateClient = vi.fn();
+const reference = vi.fn();
 vi.mock('@/lib/api', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/api')>();
   return {
@@ -15,6 +16,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
       ...real.api,
       searchClients: (...args: unknown[]) => searchClients(...args),
       quickCreateClient: (...args: unknown[]) => quickCreateClient(...args),
+      reference: (...args: unknown[]) => reference(...args),
     },
   };
 });
@@ -33,11 +35,27 @@ const DARAZ: ClientSearchDto = {
   matchedBy: 'PHONE',
 };
 
-function Harness({ onPicked }: { onPicked: (c: PickedCustomer) => void }) {
-  const [value, setValue] = useState<PickedCustomer | null>(null);
+/** Active customers as /api/reference lists them — deliberately not alphabetical. */
+const REFERENCE_CLIENTS = [
+  { id: 'c-tcs', name: 'TCS', code: 'TCS', address: null },
+  { id: 'c-apx', name: 'Apple Express', code: 'APX', address: null },
+  { id: 'c-daraz', name: 'Daraz', code: 'DRZ', address: null },
+];
+
+interface HarnessProps {
+  onPicked: (c: PickedCustomer) => void;
+  initial?: PickedCustomer | null;
+  invalid?: boolean;
+  disabled?: boolean;
+}
+
+function Harness({ onPicked, initial = null, invalid, disabled }: HarnessProps) {
+  const [value, setValue] = useState<PickedCustomer | null>(initial);
   return (
     <CustomerPicker
       value={value}
+      invalid={invalid}
+      disabled={disabled}
       onChange={(c) => {
         setValue(c);
         onPicked(c);
@@ -46,12 +64,12 @@ function Harness({ onPicked }: { onPicked: (c: PickedCustomer) => void }) {
   );
 }
 
-function renderPicker(onPicked: (c: PickedCustomer) => void = () => {}) {
+function renderPicker(onPicked: (c: PickedCustomer) => void = () => {}, extra: Omit<HarnessProps, 'onPicked'> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <Harness onPicked={onPicked} />
+        <Harness onPicked={onPicked} {...extra} />
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -61,14 +79,52 @@ describe('CustomerPicker', () => {
   beforeEach(() => {
     searchClients.mockReset();
     quickCreateClient.mockReset();
+    reference.mockReset();
+    reference.mockResolvedValue({ clients: REFERENCE_CLIENTS, drivers: [], serviceLevels: [] });
   });
 
-  it('lists Walk-in first and badges a phone match', async () => {
+  it('offers no Walk-in: with nothing typed it lists the active customers alphabetically', async () => {
+    const onPicked = vi.fn();
+    const user = userEvent.setup();
+    renderPicker(onPicked);
+
+    expect(await screen.findByText('Apple Express')).toBeTruthy();
+    expect(screen.getByText('Type to search')).toBeTruthy();
+    expect(screen.queryByText(/walk-in/i)).toBeNull();
+    const rows = within(screen.getByRole('group', { name: 'Customers' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(rows).toEqual(['Apple ExpressAPX', 'DarazDRZ', 'TCSTCS']);
+    // The server is not searched for an empty box.
+    expect(searchClients).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText('Daraz'));
+    expect(onPicked).toHaveBeenCalledWith({ id: 'c-daraz', name: 'Daraz', code: 'DRZ', phone: null });
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Daraz (DRZ)');
+  });
+
+  it('caps the first list at 50 customers', async () => {
+    reference.mockResolvedValue({
+      clients: Array.from({ length: 60 }, (_, i) => ({
+        id: `c${i}`,
+        name: `Customer ${String(i).padStart(2, '0')}`,
+        code: `C${i}`,
+        address: null,
+      })),
+      drivers: [],
+      serviceLevels: [],
+    });
+    renderPicker();
+    expect(await screen.findByText('Customer 00')).toBeTruthy();
+    expect(screen.getByText('Customer 49')).toBeTruthy();
+    expect(screen.queryByText('Customer 50')).toBeNull();
+  });
+
+  it('searches the server from two characters and badges a phone match', async () => {
     searchClients.mockResolvedValue([DARAZ]);
     const user = userEvent.setup();
     renderPicker();
 
-    expect(screen.getByText('Walk-in (no details)')).toBeTruthy();
     await user.type(screen.getByPlaceholderText('Search by phone, name or code'), '4165550140');
 
     expect(await screen.findByText('phone match')).toBeTruthy();
@@ -77,19 +133,36 @@ describe('CustomerPicker', () => {
     expect(searchClients).toHaveBeenLastCalledWith('4165550140');
   });
 
-  it('says so when nothing matches, and picking Walk-in selects it', async () => {
+  it('says so when nothing matches, offering + New customer and nothing else', async () => {
     searchClients.mockResolvedValue([]);
-    const onPicked = vi.fn();
     const user = userEvent.setup();
-    renderPicker(onPicked);
+    renderPicker();
 
     await user.type(screen.getByPlaceholderText('Search by phone, name or code'), 'Nobody');
     expect(await screen.findByText('No customer found.')).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Customers' })).queryAllByRole('button')).toEqual([]);
+    expect(screen.getByRole('button', { name: '+ New customer' })).toBeTruthy();
+  });
 
-    await user.click(screen.getByText('Walk-in (no details)'));
-    expect(onPicked).toHaveBeenCalledWith({ kind: 'WALK_IN' });
-    expect(screen.getByTestId('picked-customer').textContent).toBe('Walk-in');
-    expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy();
+  it('shows a preselected customer that has no phone, and can change it', async () => {
+    const user = userEvent.setup();
+    renderPicker(() => {}, { initial: { id: 'c-apx', name: 'Apple Express', code: 'APX' } });
+
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
+    await user.click(screen.getByRole('button', { name: 'Change' }));
+    expect(screen.getByPlaceholderText('Search by phone, name or code')).toBeTruthy();
+  });
+
+  it('is read-only when disabled', () => {
+    renderPicker(() => {}, { initial: { id: 'c-apx', name: 'Apple Express', code: 'APX' }, disabled: true });
+    expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+    expect(screen.queryByPlaceholderText('Search by phone, name or code')).toBeNull();
+  });
+
+  it('marks the search invalid when asked', () => {
+    renderPicker(() => {}, { invalid: true });
+    expect(screen.getByPlaceholderText('Search by phone, name or code').getAttribute('aria-invalid')).toBe('true');
   });
 
   it('+ New customer prefills the searched phone, posts and selects the new customer', async () => {
@@ -117,7 +190,6 @@ describe('CustomerPicker', () => {
 
     await waitFor(() =>
       expect(onPicked).toHaveBeenCalledWith({
-        kind: 'CLIENT',
         id: 'c-new',
         name: 'Jane Doe',
         code: 'JD',

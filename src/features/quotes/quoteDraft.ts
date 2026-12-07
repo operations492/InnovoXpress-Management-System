@@ -20,8 +20,8 @@ import type {
   SaveQuickQuotePayload,
   StoredQuoteDto,
 } from '@/lib/api';
-import { fullStamp, toConsignmentPayload, toIsoOrUndefined } from '@/domain/mappers';
-import { NO_CLIENT, defaultWindows, type TaskFormValues } from '@/domain/schemas';
+import { fullStamp, toIsoOrUndefined } from '@/domain/mappers';
+import { defaultWindows, type TaskFormValues } from '@/domain/schemas';
 
 export type ValueField = QuoteValueField;
 
@@ -75,8 +75,12 @@ export const sameMoney = (a: number, b: number): boolean => roundTo(a, 2) === ro
 /* ------------------------------------------------------------------ shapes */
 
 export interface QuoteInputs {
-  /** null + 'Walk-in' for a walk-in. */
+  /**
+   * The customer — required before anything is priced (there is no walk-in).
+   * null only while none is picked yet; `missingQuoteInputs` then asks for one.
+   */
   clientId: string | null;
+  /** The customer's name, '' while none is picked. */
   clientName: string;
   serviceLevelId: string;
   additionalServiceIds: string[];
@@ -109,7 +113,7 @@ export const EMPTY_DRAFT: QuoteDraft = {
 
 export const EMPTY_INPUTS: QuoteInputs = {
   clientId: null,
-  clientName: 'Walk-in',
+  clientName: '',
   serviceLevelId: '',
   additionalServiceIds: [],
   pickup: null,
@@ -133,13 +137,10 @@ export function quoteInputsFromForm(
   values: TaskFormValues,
   clients: { id: string; name: string }[],
 ): QuoteInputs {
-  const payload = toConsignmentPayload(values, [], clients) as {
-    clientId?: unknown;
-    pickupAfter?: unknown;
-    deliverBefore?: unknown;
-  };
-  const clientId = typeof payload.clientId === 'string' ? payload.clientId : null;
-  const clientName = (clientId && clients.find((c) => c.id === clientId)?.name) || 'Walk-in';
+  // The form holds the customer's id itself; the name prefers the reference
+  // list (current) over the one the form was opened with.
+  const clientId = values.clientId.trim() || null;
+  const clientName = clientId ? (clients.find((c) => c.id === clientId)?.name ?? values.merchant) : '';
 
   const pinned = (lat: number | null, lng: number | null): lat is number =>
     typeof lat === 'number' && typeof lng === 'number';
@@ -168,19 +169,21 @@ export function quoteInputsFromForm(
 
   return {
     clientId,
-    clientName: clientId ? clientName : 'Walk-in',
+    clientName,
     serviceLevelId: values.serviceLevelId,
     additionalServiceIds: [...values.additionalServices],
     pickup,
     drop,
-    pickupAfter: typeof payload.pickupAfter === 'string' ? payload.pickupAfter : null,
-    deliverBefore: typeof payload.deliverBefore === 'string' ? payload.deliverBefore : null,
+    pickupAfter: toIsoOrUndefined(values.pickupAfter) ?? null,
+    deliverBefore: toIsoOrUndefined(values.deliverBefore) ?? null,
   };
 }
 
 /** What still stops the job being priced, in the order the operator should fix it. */
 export function missingQuoteInputs(i: QuoteInputs): string[] {
   const out: string[] = [];
+  // First: every quote is for a real customer, as every order is.
+  if (!i.clientId) out.push('Customer');
   if (!i.serviceLevelId) out.push('Service level');
   if (!i.pickup) out.push('Pickup address (map pin)');
   if (!i.drop) out.push('Drop address (map pin)');
@@ -240,7 +243,7 @@ export function toCalculatePayload(
   afterHoursServiceId: string | null = null,
 ): CalculateQuotePayload {
   const missing = missingQuoteInputs(i);
-  if (missing.length || !i.pickup || !i.drop) {
+  if (missing.length || !i.clientId || !i.pickup || !i.drop) {
     throw new Error(`The quote cannot be priced yet: ${missing.join(', ')}`);
   }
   const ids = new Set(i.additionalServiceIds);
@@ -328,11 +331,11 @@ export function saveBlockers(
 /* ------------------------------------------------------ from a stored quote */
 
 export function draftFromStoredQuote(q: StoredQuoteDto): { inputs: QuoteInputs; draft: QuoteDraft } {
-  // Saved walk-in quotes carry the WLK client's id; they reopen as Walk-in.
-  const walkIn = q.client.code === 'WLK' || q.client.id === null;
+  // A customer deleted since the quote was saved leaves only its snapshot (id
+  // null): the quote reopens with no customer, and a real one must be picked.
   const inputs: QuoteInputs = {
-    clientId: walkIn ? null : q.client.id,
-    clientName: walkIn ? 'Walk-in' : q.client.name,
+    clientId: q.client.id,
+    clientName: q.client.id ? q.client.name : '',
     serviceLevelId: q.serviceLevel.id ?? '',
     additionalServiceIds: [...q.additionalServiceIds],
     pickup: address(q.pickup),
@@ -378,9 +381,9 @@ export function draftFromStoredQuote(q: StoredQuoteDto): { inputs: QuoteInputs; 
  * deliverBefore. With no quoted time at all the windows are left out and the
  * form keeps its own defaults.
  *
- * The order form picks its client by name, so the name comes from `clients`
- * (the current reference list) by id: a reopened quote carries the name it was
- * saved with, and a client renamed since would otherwise open as Walk-in.
+ * The order form holds the customer's id, which seeds its picker. The name
+ * comes from `clients` (the current reference list) by id where it can, because
+ * a reopened quote carries the name it was saved with.
  */
 export function formValuesFromInputs(
   i: QuoteInputs,
@@ -389,7 +392,8 @@ export function formValuesFromInputs(
   const p = i.pickup;
   const d = i.drop;
   const out: Partial<TaskFormValues> = {
-    merchant: i.clientId ? (clients.find((c) => c.id === i.clientId)?.name ?? i.clientName) : NO_CLIENT,
+    clientId: i.clientId ?? '',
+    merchant: i.clientId ? (clients.find((c) => c.id === i.clientId)?.name ?? i.clientName) : '',
     serviceLevelId: i.serviceLevelId,
     additionalServices: [...i.additionalServiceIds],
     dispatchAddress: p?.line1 ?? '',
