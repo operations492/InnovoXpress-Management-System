@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Icon, Input } from '@/ui';
 import { WaitBreakdown } from './WaitBreakdown';
 import { cn } from '@/lib/utils';
 import { zonedParts } from '@/domain/businessTime';
-import type {
-  EditInvoiceLinePayload,
-  InvoiceLineDto,
-  InvoicePriceLineDto,
-  PriceLineKindDto,
+import { useAuth } from '@/state/AuthProvider';
+import { PriceLogList } from '@/features/quotes/components/PriceLogList';
+import {
+  api,
+  type EditInvoiceLinePayload,
+  type InvoiceLineDto,
+  type InvoicePriceLineDto,
+  type PriceLineKindDto,
 } from '@/lib/api';
 
 /*
@@ -26,6 +30,21 @@ import type {
  */
 
 const money = (n: number) => `$${n.toFixed(2)}`;
+/** A price that may not exist on one side (no card, not in the quote). */
+const maybeMoney = (n: number | null) => (n === null ? '—' : money(n));
+
+type PriceSide = 'CARD' | 'QUOTE';
+
+/*
+ * The rows of a quoted job an admin may charge from the other side.
+ *
+ * Keyed on the row's kind, never on `p.editable`: that flag means "may be
+ * typed over", and the levy and the After Hour row are not typeable yet are
+ * exactly the rows whose card and quoted prices can differ.
+ */
+const SWITCHABLE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING', 'SERVICE', 'LEVY'];
+/** Rows that can be typed over, so a null source means "typed by hand". */
+const TYPEABLE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING', 'SERVICE'];
 
 /** What the summary table prints in its Price Type column. */
 const TYPE_LABEL: Record<PriceLineKindDto, string> = {
@@ -81,6 +100,8 @@ function manualOf(line: InvoiceLineDto) {
 }
 
 export interface InvoicePricePanelProps {
+  /** The invoice this job is on: the price history is read through it. */
+  invoiceId: string;
   line: InvoiceLineDto;
   /** False once the invoice is approved: everything goes read-only. */
   editable: boolean;
@@ -88,25 +109,47 @@ export interface InvoicePricePanelProps {
   onSave: (body: EditInvoiceLinePayload) => void;
   onReprice: () => void;
   onRemove: () => void;
+  /** Charge one row of a quoted job from the rate card or the quote (admins only). */
+  onSwitchSource: (key: string, source: PriceSide) => void;
   /** Absent when the invoice is closed — jobs may not leave a closed invoice. */
   canRemove: boolean;
 }
 
 export function InvoicePricePanel({
+  invoiceId,
   line,
   editable,
   busy,
   onSave,
   onReprice,
   onRemove,
+  onSwitchSource,
   canRemove,
 }: InvoicePricePanelProps) {
+  const { user } = useAuth();
   const [draft, setDraft] = useState<Draft>(() => draftOf(line));
   const [svc, setSvc] = useState<Record<string, string>>(() => svcOf(line));
   const [manual, setManual] = useState(() => manualOf(line));
   // Base and services open by default: those are the two anyone came to change.
   const [open, setOpen] = useState<Set<GroupId>>(() => new Set<GroupId>(['BASE', 'SERVICE']));
   const [notesOpen, setNotesOpen] = useState(false);
+  const [showLog, setShowLog] = useState(false);
+
+  const quoted = line.priceSource === 'QUOTE';
+  /** Any saved quote behind this job, used or not: its history is worth reading. */
+  const hasQuote = quoted || line.quote !== null;
+  /*
+   * Choosing the card or the quoted price is the admin's call (operators do
+   * not handle invoices). Operators still see both prices and the reasons.
+   * The server enforces the same rule; this only decides what is offered.
+   */
+  const canSwitch = editable && quoted && user.role === 'admin';
+
+  const priceLog = useQuery({
+    queryKey: ['invoice-line-price-log', invoiceId, line.id],
+    queryFn: () => api.invoiceLinePriceLog(invoiceId, line.id),
+    enabled: showLog && hasQuote,
+  });
 
   // A different job, or the same one after a save: the server's numbers win.
   useEffect(() => {
@@ -176,7 +219,11 @@ export function InvoicePricePanel({
           </div>
           {line.rateCardId === null && (
             <span
-              title="This customer had no active rate card. Enter this job's prices by hand; the invoice cannot be approved while it is $0."
+              title={
+                quoted
+                  ? 'This customer had no active rate card for this job, so it is charged from its quote.'
+                  : "This customer had no active rate card. Enter this job's prices by hand; the invoice cannot be approved while it is $0."
+              }
               className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
             >
               No rate card
@@ -188,6 +235,22 @@ export function InvoicePricePanel({
             </span>
           )}
         </div>
+
+        {quoted && (
+          <span className="self-start rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
+            {line.quote
+              ? `Priced from quote ${line.quote.ref} v${line.quote.version} · ${line.quote.createdBy}`
+              : 'Priced from quote'}
+          </span>
+        )}
+
+        {/* The quote was for another customer or service level, so the card
+            priced this job. Said here because the job otherwise looks normal. */}
+        {line.quoteNote && (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+            {line.quoteNote}
+          </p>
+        )}
 
         {editable && (
           <div className="flex flex-wrap items-center gap-2">
@@ -223,28 +286,37 @@ export function InvoicePricePanel({
 
       {/* --------------------------------------------- price information */}
       <Section title="Price information">
-        <div className="overflow-hidden rounded-md border">
-          <div className="grid grid-cols-[78px_1fr_78px] gap-2 border-b bg-muted px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-            <span>Price type</span>
-            <span>Title</span>
-            <span className="text-right">Price</span>
-          </div>
-          {line.priceLines.map((p) => (
-            <div
-              key={p.id}
-              className="grid grid-cols-[78px_1fr_78px] gap-2 border-b px-2 py-1.5 text-[11px] last:border-b-0"
-            >
-              <span className="text-muted-foreground">{TYPE_LABEL[p.kind]}</span>
-              <span className="min-w-0 truncate text-foreground">{p.label}</span>
-              <span className="text-right font-mono">{money(p.amount)}</span>
+        {quoted ? (
+          <QuotedPriceTable
+            line={line}
+            canSwitch={canSwitch}
+            busy={busy}
+            onSwitchSource={onSwitchSource}
+          />
+        ) : (
+          <div className="overflow-hidden rounded-md border">
+            <div className="grid grid-cols-[78px_1fr_78px] gap-2 border-b bg-muted px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+              <span>Price type</span>
+              <span>Title</span>
+              <span className="text-right">Price</span>
             </div>
-          ))}
-          <div className="grid grid-cols-[78px_1fr_78px] gap-2 border-t bg-muted/60 px-2 py-1.5 text-[11px] font-semibold">
-            <span />
-            <span>Grand total</span>
-            <span className="text-right font-mono">{money(line.grandTotal)}</span>
+            {line.priceLines.map((p) => (
+              <div
+                key={p.id}
+                className="grid grid-cols-[78px_1fr_78px] gap-2 border-b px-2 py-1.5 text-[11px] last:border-b-0"
+              >
+                <span className="text-muted-foreground">{TYPE_LABEL[p.kind]}</span>
+                <span className="min-w-0 truncate text-foreground">{p.label}</span>
+                <span className="text-right font-mono">{money(p.amount)}</span>
+              </div>
+            ))}
+            <div className="grid grid-cols-[78px_1fr_78px] gap-2 border-t bg-muted/60 px-2 py-1.5 text-[11px] font-semibold">
+              <span />
+              <span>Grand total</span>
+              <span className="text-right font-mono">{money(line.grandTotal)}</span>
+            </div>
           </div>
-        </div>
+        )}
       </Section>
 
       {/* ------------------------------------------------------- the groups */}
@@ -305,6 +377,7 @@ export function InvoicePricePanel({
                         key={p.id}
                         p={p}
                         editable={editable}
+                        quoted={quoted}
                         value={
                           p.kind === 'BASE'
                             ? draft.base
@@ -422,6 +495,28 @@ export function InvoicePricePanel({
         </div>
       </div>
 
+      {/* ------------------------------------------------- price history */}
+      {/* Fetched only when asked for: most jobs are opened to read a price,
+          not to audit how it got there. */}
+      {hasQuote && (
+        <Section title="Price history">
+          <Button variant="ghost" size="sm" onClick={() => setShowLog((s) => !s)}>
+            {showLog ? 'Hide price history' : 'Show price history'}
+          </Button>
+          {showLog && (
+            <div className="mt-1.5">
+              {priceLog.isPending ? (
+                <p className="text-[11px] text-muted-foreground">Loading…</p>
+              ) : priceLog.isError ? (
+                <p className="text-[11px] text-destructive">{priceLog.error.message}</p>
+              ) : (
+                <PriceLogList rows={priceLog.data} />
+              )}
+            </div>
+          )}
+        </Section>
+      )}
+
       {/* --------------------------------------------- related information */}
       <Section title="Related information">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
@@ -506,14 +601,159 @@ export function InvoicePricePanel({
 
 /* ----------------------------------------------------------- fragments */
 
+/*
+ * A quoted job's price table: what the card would charge, what the quote
+ * said, and what this invoice charges — with the quote's reason under any row
+ * still charged from the quote. Admins get a one-step way to charge a row from
+ * the other side; a row typed over by hand offers both, so either price can be
+ * put back.
+ */
+function QuotedPriceTable({
+  line,
+  canSwitch,
+  busy,
+  onSwitchSource,
+}: {
+  line: InvoiceLineDto;
+  canSwitch: boolean;
+  busy: boolean;
+  onSwitchSource: (key: string, source: PriceSide) => void;
+}) {
+  const grid = 'grid grid-cols-[1fr_60px_60px_84px] gap-2';
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <div
+        className={cn(
+          grid,
+          'border-b bg-muted px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+        )}
+      >
+        <span>Title</span>
+        <span className="text-right">Rate card</span>
+        <span className="text-right">Quoted</span>
+        <span className="text-right">Charged</span>
+      </div>
+      {line.priceLines.map((p) => {
+        const switchable = canSwitch && SWITCHABLE.includes(p.kind);
+        return (
+          <div
+            key={p.id}
+            data-price-key={p.key}
+            className="border-b px-2 py-1.5 text-[11px] last:border-b-0"
+          >
+            <div className={cn(grid, 'items-start')}>
+              <span className="min-w-0 truncate text-foreground">{p.label}</span>
+              <span className="text-right font-mono text-muted-foreground">
+                {maybeMoney(p.cardAmount)}
+              </span>
+              <span className="text-right font-mono text-muted-foreground">
+                {maybeMoney(p.quotedAmount)}
+              </span>
+              <span className="flex flex-col items-end gap-0.5">
+                <span className="font-mono">{money(p.amount)}</span>
+                <SourceBadge p={p} />
+              </span>
+            </div>
+            {/* A reason belongs to the quoted price: once the row is charged
+                from the card or typed over, it no longer explains anything. */}
+            {p.reason && p.source === 'QUOTE' && (
+              <p className="mt-0.5 text-[10px] text-muted-foreground">
+                {p.reasonBy ? `${p.reason} — ${p.reasonBy}` : p.reason}
+              </p>
+            )}
+            {switchable && (
+              <div className="mt-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                {p.source !== 'CARD' && (
+                  <SwitchAction
+                    label="Use card price"
+                    missing={p.cardAmount === null ? 'No rate card price' : null}
+                    busy={busy}
+                    onClick={() => onSwitchSource(p.key, 'CARD')}
+                  />
+                )}
+                {p.source !== 'QUOTE' && (
+                  <SwitchAction
+                    label="Use quoted price"
+                    missing={p.quotedAmount === null ? 'Not in the quote' : null}
+                    busy={busy}
+                    onClick={() => onSwitchSource(p.key, 'QUOTE')}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div className={cn(grid, 'border-t bg-muted/60 px-2 py-1.5 text-[11px] font-semibold')}>
+        <span>Grand total</span>
+        <span className="text-right font-mono">{maybeMoney(line.cardGrandTotal)}</span>
+        <span className="text-right font-mono">{maybeMoney(line.quotedGrandTotal)}</span>
+        <span className="text-right font-mono">{money(line.grandTotal)}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Where a quoted job's row is charged from. Levy, tax and manual rows with no side get none. */
+function SourceBadge({ p }: { p: InvoicePriceLineDto }) {
+  const text =
+    p.source === 'QUOTE'
+      ? 'quote'
+      : p.source === 'CARD'
+        ? 'card'
+        : TYPEABLE.includes(p.kind)
+          ? 'by hand'
+          : null;
+  if (!text) return null;
+  return (
+    <span
+      className={cn(
+        'rounded px-1 py-px text-[9px] font-medium',
+        p.source === 'QUOTE'
+          ? 'bg-sky-100 text-sky-800'
+          : p.source === 'CARD'
+            ? 'bg-muted text-muted-foreground'
+            : 'bg-amber-100 text-amber-800',
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** One switch, disabled with its reason beside it when that side has no price. */
+function SwitchAction({
+  label,
+  missing,
+  busy,
+  onClick,
+}: {
+  label: string;
+  missing: string | null;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <span className="flex items-center gap-1">
+      <Button variant="ghost" size="sm" disabled={busy || missing !== null} onClick={onClick}>
+        {label}
+      </Button>
+      {missing && <span className="text-[10px] text-muted-foreground">{missing}</span>}
+    </span>
+  );
+}
+
 function GroupRow({
   p,
   editable,
+  quoted,
   value,
   onChange,
 }: {
   p: InvoicePriceLineDto;
   editable: boolean;
+  /** The job is priced from a quote: every row's own detail is the truth. */
+  quoted: boolean;
   value: string;
   onChange: (v: string) => void;
 }) {
@@ -527,7 +767,9 @@ function GroupRow({
         {p.label}
         {p.detail && (
           <span className="ml-1 text-[10px] text-muted-foreground">
-            {p.kind === 'SERVICE' && !p.editable ? 'added by the system' : p.detail}
+            {/* On a quoted job the After Hour row says "quoted price" or "not
+                in quote" — replacing that would hide where the charge came from. */}
+            {!quoted && p.kind === 'SERVICE' && !p.editable ? 'added by the system' : p.detail}
           </span>
         )}
       </span>

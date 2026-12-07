@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/state/AuthProvider';
 import { subscribeToDispatch } from '@/lib/mapRealtime';
 import { MAP_DRIVERS_KEY, MAP_PINS_KEY } from '@/features/map/hooks/useMapData';
-import { CONSIGNMENTS_KEY } from '@/store/TasksProvider';
+import { CONSIGNMENT_QUOTES_KEY, CONSIGNMENTS_KEY } from '@/store/TasksProvider';
 
 /**
  * Keeps the dispatch map AND the Consignments screen current: a status a driver
@@ -52,13 +52,26 @@ export function DispatchRealtimeProvider({ children }: { children: ReactNode }) 
       void qc.invalidateQueries({ queryKey: MAP_PINS_KEY });
       void qc.invalidateQueries({ queryKey: MAP_DRIVERS_KEY });
       void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true });
+      /*
+       * An order's quotes (its lock, "changed since quote", price log) follow the
+       * order, but are only marked stale: the next View/Edit open refetches them.
+       * Not refetched in place, because this fires ~600 ms after an order save —
+       * often while the Edit window is still saving a quote version — and a read
+       * that started before that save committed would land after it and overwrite
+       * the saved answer the window writes into this key.
+       */
+      const staleQuotes = (key: readonly unknown[]) => {
+        void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
+      };
       if (all) {
         void qc.invalidateQueries({ queryKey: ['consignment'] });
         void qc.invalidateQueries({ queryKey: ['pod'] });
+        staleQuotes(CONSIGNMENT_QUOTES_KEY);
       } else {
         for (const id of changed.current) {
           void qc.invalidateQueries({ queryKey: ['consignment', id] });
           void qc.invalidateQueries({ queryKey: ['pod', id] });
+          staleQuotes([...CONSIGNMENT_QUOTES_KEY, id]);
         }
       }
       changed.current.clear();

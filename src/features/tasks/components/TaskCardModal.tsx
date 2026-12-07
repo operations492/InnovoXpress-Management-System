@@ -1,12 +1,15 @@
 /**
- * Task Card — the editable record modal: the order form with its Items card, no tabs.
- * Attachments and History live in ViewTaskModal. Footer: Close · More (label/docket/
- * POD report/change status) · Save & Close.
+ * Task Card — the editable record modal: the order form with its Items card, and
+ * a `Quoted price` tab that works out (and optionally saves a new version of)
+ * the order's quote from that same form. Attachments and History live in
+ * ViewTaskModal. Footer: Close · Save this quote with the order · More
+ * (label/docket/POD report/change status) · Save & Close.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Card, Icon, Modal, Popover, StatusChip } from '@/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Card, Checkbox, Icon, Modal, Popover, StatusChip, Tabs } from '@/ui';
 import { taskFormSchema } from '@/domain/schemas';
 import type { TaskFormValues } from '@/domain/schemas';
 import { defaultWindows, EMPTY_TASK_FORM } from '@/domain/schemas';
@@ -16,21 +19,39 @@ import { useToast } from '@/components/Toast';
 import { useItemsEditor } from '../hooks/useItemsEditor';
 import { TaskForm } from './TaskForm';
 import { ItemsEditor } from './ItemsEditor';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { printDocument } from '@/lib/print';
 import { ItemModal } from './ItemModal';
 import { useClients, useServiceLevels } from '@/store/TasksProvider';
+import { useQuoteDraft } from '@/features/quotes/useQuoteDraft';
+import {
+  EMPTY_INPUTS,
+  draftFromStoredQuote,
+  quoteInputsFromForm,
+  toSaveOrderPayload,
+} from '@/features/quotes/quoteDraft';
+import { OrderQuoteTab } from '@/features/quotes/components/OrderQuoteTab';
+import { QuoteNote } from '@/features/quotes/components/QuoteEditor';
 
 interface TaskCardModalProps {
   open: boolean;
   task: Task | null;
   onClose: () => void;
-  onSave: (id: string, values: TaskFormValues, items: TaskItem[]) => void;
+  /** Resolves false when the order did not save (the action has already said why). */
+  onSave: (id: string, values: TaskFormValues, items: TaskItem[]) => Promise<boolean> | void;
   onChangeStatus: (id: string) => void;
 }
 
+const TAB_ITEMS = [
+  { value: 'order', label: 'Order' },
+  { value: 'quote', label: 'Quoted price' },
+];
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: TaskCardModalProps) {
   const { flash } = useToast();
+  const qc = useQueryClient();
   const clients = useClients();
   // Passed so the edit window shows the Service level box too. It always loaded
   // and saved the level; it simply never drew the control to change it.
@@ -38,6 +59,42 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
   const form = useForm<TaskFormValues>({ resolver: zodResolver(taskFormSchema), defaultValues: { ...EMPTY_TASK_FORM, ...defaultWindows() } });
   const items = useItemsEditor(task?.items ?? []);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  /*
+   * Quote state. Every hook sits above the `if (!task) return null` below
+   * (rules of hooks) and is written to cope with no task.
+   */
+  const [tab, setTab] = useState<string>('order');
+  /** The quote is only worked out once someone opens its tab. */
+  const [quoteTouched, setQuoteTouched] = useState(false);
+  const [saveQuote, setSaveQuote] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [quoteSaveError, setQuoteSaveError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+
+  const orderQuotesQuery = useQuery({
+    queryKey: ['consignment-quotes', task?.id ?? ''],
+    queryFn: () => api.getOrderQuotes(task!.id),
+    enabled: open && !!task,
+  });
+  const orderQuotes = orderQuotesQuery.data ?? null;
+  const locked = orderQuotes?.locked ?? false;
+  /** Loaded and not locked: a new version may be worked out and saved. */
+  const quoteAvailable = orderQuotesQuery.isSuccess && !locked;
+
+  const values = form.watch();
+  const valuesKey = JSON.stringify(values);
+  const inputs = useMemo(
+    () => (task ? quoteInputsFromForm(values, clients) : EMPTY_INPUTS),
+    // `values` is a fresh object every render; its JSON is the real identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [task, valuesKey, clients],
+  );
+  const quote = useQuoteDraft({
+    inputs,
+    enabled: open && !!task && quoteTouched && quoteAvailable,
+  });
+  const { reset: resetQuote, recalculate } = quote;
 
   useEffect(() => {
     if (open && task) {
@@ -47,12 +104,106 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task]);
 
+  // A different order (or a reopen) starts on the Order tab with nothing ticked.
+  // Keyed on the id, not the object, so a refetch of the same order never
+  // throws the operator off the tab they are on.
+  const taskId = task?.id ?? null;
+  useEffect(() => {
+    if (!open) return;
+    setTab('order');
+    setQuoteTouched(false);
+    setSaveQuote(false);
+    setQuoteSaveError(null);
+  }, [open, taskId]);
+
+  // Seed the editor once per order, when its quotes first load: the current
+  // version's draft, against the inputs the form reset produces — so the form
+  // filling in never reads as a customer/level change that wipes the draft.
+  const seededFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      seededFor.current = null;
+      return;
+    }
+    if (!task || !orderQuotesQuery.isSuccess || seededFor.current === task.id) return;
+    seededFor.current = task.id;
+    const current = orderQuotesQuery.data.current;
+    resetQuote(
+      current ? draftFromStoredQuote(current).draft : null,
+      quoteInputsFromForm(taskToFormValues(task), clients),
+    );
+  }, [open, task, orderQuotesQuery.isSuccess, orderQuotesQuery.data, clients, resetQuote]);
+
   if (!task) return null;
 
-  const submit = form.handleSubmit((values) => {
-    onSave(task.id, values, items.items);
-    onClose();
-  });
+  const changeTab = (key: string) => {
+    setTab(key);
+    if (key === 'quote') setQuoteTouched(true);
+  };
+
+  const canTick = quoteAvailable && quote.calc !== null;
+  /** Only while it can still be saved: a quote that became locked is not attempted. */
+  const savingQuote = saveQuote && quoteAvailable;
+  const quoteBlocked = savingQuote && quote.blockers.length > 0;
+  const checkboxLabel = orderQuotesQuery.isError
+    ? 'Quote unavailable'
+    : locked
+      ? 'Quote locked'
+      : 'Save this quote with the order';
+
+  /**
+   * Saving the order can move it away from its saved quote (an address, the
+   * level, the customer), and the quotes payload is where `changedSinceQuote`,
+   * the lock and the price log come from. Without this a reopen inside the
+   * 30 s staleTime would show the pre-edit copy and no "changed since quote".
+   */
+  const refreshQuotes = () =>
+    void qc.invalidateQueries({ queryKey: ['consignment-quotes', task.id] });
+
+  const submit = form.handleSubmit(async (formValues) => {
+    // Unticked: exactly what Save & Close always did, then drop the cached quotes.
+    if (!savingQuote) {
+      void Promise.resolve(onSave(task.id, formValues, items.items)).finally(refreshQuotes);
+      onClose();
+      return;
+    }
+    if (quoteBlocked || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setQuoteSaveError(null);
+    try {
+      const ok = await onSave(task.id, formValues, items.items);
+      // The order did not save: stay open; the action already flashed why.
+      if (ok === false) return;
+      const calc = quote.calc;
+      if (!calc) {
+        refreshQuotes();
+        return;
+      }
+      try {
+        const dto = await api.saveOrderQuote(
+          task.id,
+          toSaveOrderPayload(quote.draft, calc, { fromQuickQuote: false, sourceQuoteId: null }),
+        );
+        qc.setQueryData(['consignment-quotes', task.id], dto);
+        void qc.invalidateQueries({ queryKey: ['saved-quotes'] });
+        void qc.invalidateQueries({ queryKey: ['quote-report'] });
+        if (dto.current) flash(`Quote ${dto.current.ref} v${dto.current.version} saved.`);
+        onClose();
+      } catch (e) {
+        // The order saved even though its quote did not.
+        refreshQuotes();
+        setQuoteSaveError(messageOf(e));
+        setTab('quote');
+        // The price moved since it was worked out (a card, a rate or the order).
+        if (e instanceof ApiError && e.status === 409) await recalculate();
+      }
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+    // A field error is on the Order tab; show it rather than fail silently.
+  }, () => setTab('order'));
 
   return (
     <Modal
@@ -72,12 +223,24 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
           <StatusChip status={task.status} />
         </span>
       }
+      tabs={<Tabs value={tab} onChange={changeTab} items={TAB_ITEMS} />}
       footer={
-        <>
+        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
           <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
             Close
           </Button>
-          <div className="flex flex-wrap justify-end gap-2">
+          <Checkbox
+            checked={savingQuote}
+            disabled={!canTick}
+            onChange={(e) => setSaveQuote(e.target.checked)}
+            label={checkboxLabel}
+          />
+          {quoteBlocked && (
+            <span className="min-w-0 text-xs text-muted-foreground max-lg:order-first max-lg:basis-full">
+              Still needed: {quote.blockers.join(', ')}
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
             <Popover
               open={moreOpen}
               onClose={() => setMoreOpen(false)}
@@ -108,28 +271,54 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
                 </button>
               </div>
             </Popover>
-            <Button variant="primary" size="sm" className="max-md:h-9" onClick={submit}>
-              Save &amp; Close
+            <Button
+              variant="primary"
+              size="sm"
+              className="max-md:h-9"
+              disabled={quoteBlocked || saving}
+              onClick={submit}
+            >
+              {saving ? 'Saving…' : 'Save & Close'}
             </Button>
           </div>
-        </>
+        </div>
       }
     >
-      <TaskForm
-        form={form}
-        clients={clients}
-        serviceLevelOptions={serviceLevelOptions}
-        itemsSlot={
-          <Card title="Items">
-            <ItemsEditor
-              items={items.items}
-              onAdd={items.openAdd}
-              onEdit={items.openEdit}
-              onDelete={items.remove}
-            />
-          </Card>
-        }
-      />
+      {/* The form stays mounted on the quote tab: it is the quote's input. */}
+      <div className={tab === 'quote' ? 'hidden' : undefined}>
+        <TaskForm
+          form={form}
+          clients={clients}
+          serviceLevelOptions={serviceLevelOptions}
+          itemsSlot={
+            <Card title="Items">
+              <ItemsEditor
+                items={items.items}
+                onAdd={items.openAdd}
+                onEdit={items.openEdit}
+                onDelete={items.remove}
+              />
+            </Card>
+          }
+        />
+      </div>
+
+      {tab === 'quote' && (
+        <div className="flex flex-col gap-3">
+          {quoteSaveError && (
+            <QuoteNote tone="danger">The order was saved, but its quote was not: {quoteSaveError}</QuoteNote>
+          )}
+          <OrderQuoteTab
+            key={task.id}
+            mode="edit"
+            consignmentId={task.id}
+            quote={quote}
+            orderQuotes={orderQuotes}
+            orderQuotesStatus={orderQuotesQuery.isPending ? 'pending' : orderQuotesQuery.isError ? 'error' : 'success'}
+            orderQuotesError={orderQuotesQuery.isError ? messageOf(orderQuotesQuery.error) : null}
+          />
+        </div>
+      )}
 
       <ItemModal
         open={items.open}

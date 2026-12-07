@@ -35,7 +35,7 @@ function clockOf(p: { hour: number; minute: number }): string {
 }
 
 /** "Jun 26 11:15 AM" — the compact form shown in table cells. */
-function shortStamp(iso: string | null): string {
+export function shortStamp(iso: string | null): string {
   if (!iso) return '';
   if (Number.isNaN(new Date(iso).getTime())) return '';
   const p = zonedParts(iso);
@@ -43,7 +43,7 @@ function shortStamp(iso: string | null): string {
 }
 
 /** "2026-06-26 11:15 AM" — the form the date and time filters parse. */
-function fullStamp(iso: string | null): string {
+export function fullStamp(iso: string | null): string {
   if (!iso) return '';
   if (Number.isNaN(new Date(iso).getTime())) return '';
   const p = zonedParts(iso);
@@ -54,7 +54,7 @@ function fullStamp(iso: string | null): string {
  * Back to an ISO instant for the API. Accepts what fullStamp produces — a
  * business wall clock — and passes a full ISO moment (Z or offset) through.
  */
-function toIsoOrUndefined(display: string): string | undefined {
+export function toIsoOrUndefined(display: string): string | undefined {
   const v = display.trim();
   if (!v) return undefined;
   const d = new Date(v);
@@ -140,6 +140,7 @@ function eventToUi(e: TimelineDto): HistoryEvent {
     text: e.note ?? `${e.fromStatusLabel ?? 'Created'} → ${e.toStatusLabel}`,
     time: shortStamp(e.recordedAt),
     who: e.driver?.name ?? e.actorEmail ?? 'System',
+    at: e.recordedAt,
   };
 }
 

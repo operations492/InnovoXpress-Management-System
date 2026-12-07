@@ -45,6 +45,8 @@ export interface HistoryEvent {
   text: string;
   time: string;
   who: string;
+  /** The ISO moment it happened, for merging with other timelines. */
+  at?: string;
 }
 
 export interface Task {

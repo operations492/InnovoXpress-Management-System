@@ -333,7 +333,7 @@ describe('the ranking is a snapshot', () => {
     expect(await screen.findByText(/as of just now/i)).toBeInTheDocument();
   });
 
-  it('Refresh re-fetches and keeps the original order', async () => {
+  it('Refresh re-fetches and re-ranks from the new snapshot', async () => {
     // The first snapshot ranks Bilal ahead of Hamza; the second, after Refresh,
     // measures Hamza as closer.
     let replies = 0;
@@ -358,14 +358,13 @@ describe('the ranking is a snapshot', () => {
     expect(within(rowFor('Bilal Ahmed')).getByText('20 min')).toBeInTheDocument();
     expect(nearestCalls()).toHaveLength(2);
 
-    // …but the rows do not re-sort under the operator's cursor.
-    const names = driverRowTexts();
-    expect(names[0]).toMatch(/Bilal Ahmed/);
-    expect(names[1]).toMatch(/Hamza Sheikh/);
+    // …and the operator asked for it, so whoever is nearest now goes to the top.
+    await waitFor(() => expect(driverRowTexts()[0]).toMatch(/Hamza Sheikh/));
+    expect(driverRowTexts()[1]).toMatch(/Bilal Ahmed/);
 
-    // The badge numbers follow the list as displayed, not the server's new rank.
-    expect(within(rowFor('Bilal Ahmed')).getByText('1')).toBeInTheDocument();
-    expect(within(rowFor('Hamza Sheikh')).getByText('2')).toBeInTheDocument();
+    // The badge numbers follow the new ranking.
+    expect(within(rowFor('Hamza Sheikh')).getByText('1')).toBeInTheDocument();
+    expect(within(rowFor('Bilal Ahmed')).getByText('2')).toBeInTheDocument();
   });
 });
 

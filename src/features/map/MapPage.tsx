@@ -679,10 +679,9 @@ export function MapPage() {
         open={!!cardId}
         task={cardTask}
         onClose={() => setCardId(null)}
-        onSave={(id, values, items) => {
-          actions.update(id, values, items);
-          setCardId(null);
-        }}
+        // Returns the save's promise; the card closes itself through onClose,
+        // and stays open when a ticked quote could not be saved with the order.
+        onSave={(id, values, items) => actions.update(id, values, items)}
         onChangeStatus={() => {}}
       />
 

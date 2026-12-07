@@ -4,7 +4,8 @@
  * and which modal is open are local UI state.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { SplitButton, Tabs } from '@/ui';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Button, Icon, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
@@ -31,6 +32,8 @@ import { ViewTaskModal } from './components/ViewTaskModal';
 import { DriverLocationModal } from './components/DriverLocationModal';
 import { TableSettingsModal } from './components/TableSettingsModal';
 import { SearchPanel } from './components/SearchPanel';
+import { QuickQuoteModal } from '@/features/quotes/QuickQuoteModal';
+import type { QuoteHandoff } from '@/features/quotes/quoteDraft';
 
 const TAB_ITEMS = TASK_TABS.map((t) => ({ value: t, label: TAB_LABELS[t] }));
 
@@ -63,6 +66,45 @@ export function TasksPage() {
   const [showTableSettings, setShowTableSettings] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTaskId, setAssignTaskId] = useState<string | null>(null); // null = bulk
+
+  // Quick quote, and the quote it hands to the New consignment window.
+  const [quickQuoteOpen, setQuickQuoteOpen] = useState(false);
+  const [quickQuoteId, setQuickQuoteId] = useState<string | null>(null);
+  const [handoff, setHandoff] = useState<QuoteHandoff | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // The SplitButton and the keyboard shortcut toggle `showNewTask` directly and
+  // bypass the card's onClose, so the handoff is cleared on any close.
+  useEffect(() => {
+    if (!showNewTask) setHandoff(null);
+  }, [showNewTask]);
+
+  // Finance → Quotes opens a saved quick quote here through navigation state.
+  // Consumed once, then cleared so a refresh or Back does not reopen it.
+  useEffect(() => {
+    const id = (location.state as { quickQuoteId?: unknown } | null)?.quickQuoteId;
+    if (typeof id !== 'string' || !id) return;
+    setQuickQuoteId(id);
+    setQuickQuoteOpen(true);
+    // Keeps the search string: the tab and filters live in it.
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openQuickQuote = () => {
+    setQuickQuoteId(null);
+    setQuickQuoteOpen(true);
+  };
+  const closeQuickQuote = () => {
+    setQuickQuoteOpen(false);
+    setQuickQuoteId(null);
+  };
+  const createOrderFromQuote = (h: QuoteHandoff) => {
+    closeQuickQuote();
+    setHandoff(h);
+    setShowNewTask(true);
+  };
 
   const byId = useCallback((id: string | null) => (id ? allTasks.find((t) => t.id === id) ?? null : null), [allTasks]);
 
@@ -200,6 +242,9 @@ export function TasksPage() {
               onDriver={setDriver}
               onClear={clearChecklists}
             />
+            <Button variant="utility" leadingIcon={<Icon name="note" size={15} />} onClick={openQuickQuote}>
+              Quick quote
+            </Button>
             <SplitButton onMain={() => setShowNewTask((s) => !s)} onToggle={() => setShowNewTask((s) => !s)} leadingPlus>
               New consignment
             </SplitButton>
@@ -219,7 +264,12 @@ export function TasksPage() {
             actions={toolbarActions}
           />
           <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
-            <NewConsignmentCard open={showNewTask} onClose={() => setShowNewTask(false)} onCreate={onCreate} />
+            <NewConsignmentCard
+              open={showNewTask}
+              onClose={() => setShowNewTask(false)}
+              onCreate={onCreate}
+              handoff={handoff}
+            />
             <TaskTable
               rows={rows}
               visibleKeys={columns.visibleKeys}
@@ -270,6 +320,12 @@ export function TasksPage() {
           setViewId(null);
           setCardId(id);
         }}
+      />
+      <QuickQuoteModal
+        open={quickQuoteOpen}
+        onClose={closeQuickQuote}
+        onCreateOrder={createOrderFromQuote}
+        initialQuoteId={quickQuoteId}
       />
       <TableSettingsModal
         open={showTableSettings}

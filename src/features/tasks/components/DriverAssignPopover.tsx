@@ -119,16 +119,24 @@ export function DriverAssignPopover({
    * Freeze the row ORDER for one opening of the picker.
    *
    * Re-sorting under the operator's cursor is how the wrong driver gets assigned:
-   * they reach for the top row, a refresh lands, two drivers swap, and the click
-   * lands on the other one. So the first snapshot of an opening fixes the order. A
-   * Refresh updates every value in place; a driver not seen before is appended, in
-   * the server's rank order; one no longer returned simply drops out. Closing the
-   * picker or switching order forgets it, so every opening ranks afresh.
+   * they reach for the top row, the list reshuffles by itself, and the click lands
+   * on another driver. So the order only ever changes when the operator asks for it:
+   * opening the picker ranks, and pressing Refresh ranks again from the new
+   * snapshot, so whoever is nearest now goes to the top. Nothing else re-sorts.
+   * Closing the picker or switching order forgets it, so every opening ranks afresh.
    */
   const orderRef = useRef<FrozenOrder>({ consignmentId: null, ids: [] });
+  /**
+   * Set by Refresh to the age of the snapshot on screen: the first newer snapshot
+   * re-ranks the list. A failed refetch brings no newer one, so the order holds.
+   */
+  const rerankAfter = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) orderRef.current = { consignmentId: null, ids: [] };
+    if (!open) {
+      orderRef.current = { consignmentId: null, ids: [] };
+      rerankAfter.current = null;
+    }
   }, [open]);
 
   const ordered = useMemo<NearestDriverDto[]>(() => {
@@ -137,8 +145,11 @@ export function DriverAssignPopover({
 
     const forId = consignmentId ?? null;
     const frozen = orderRef.current;
-    if (frozen.ids.length === 0 || frozen.consignmentId !== forId) {
+    const refreshed =
+      rerankAfter.current !== null && nearest.dataUpdatedAt > rerankAfter.current;
+    if (frozen.ids.length === 0 || frozen.consignmentId !== forId || refreshed) {
       orderRef.current = { consignmentId: forId, ids: incoming.map((d) => d.driverId) };
+      rerankAfter.current = null;
       return incoming;
     }
 
@@ -155,18 +166,20 @@ export function DriverAssignPopover({
       if (!place.has(d.driverId)) frozen.ids.push(d.driverId);
     }
     return sorted;
-  }, [nearest.rows, consignmentId]);
+  }, [nearest.rows, nearest.dataUpdatedAt, consignmentId]);
 
   /** A measured answer is on screen — the thing an age and a Refresh are about. */
   const hasSnapshot =
     open && single && nearest.meta !== null && nearest.dataUpdatedAt > 0;
 
   /**
-   * Take a new snapshot — the only way one is taken once the picker is open. The
-   * selected driver's road line starts where they were, so it is redrawn from where
-   * they are now. Selection is a driver id, so it stays on the same driver.
+   * Take a new snapshot — the only way one is taken once the picker is open — and
+   * rank the list again from it. The selected driver's road line starts where they
+   * were, so it is redrawn from where they are now. Selection is a driver id, so it
+   * stays on the same driver even when that driver moves up or down the list.
    */
   const refresh = () => {
+    rerankAfter.current = nearest.dataUpdatedAt;
     void nearest.refetch();
     void queryClient.invalidateQueries({
       queryKey: ['consignments', 'driver-route', consignmentId],

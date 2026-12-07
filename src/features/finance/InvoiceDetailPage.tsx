@@ -1,16 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Checkbox, Icon, Input, Modal, Select, Switch, Textarea } from '@/ui';
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Icon,
+  Input,
+  Modal,
+  Select,
+  Switch,
+  Textarea,
+} from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type InvoiceDetailDto, type InvoiceStatusDto } from '@/lib/api';
 import { businessDate } from '@/domain/businessTime';
+import { signedMoney } from '@/features/quotes/format';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
 import { BillToModal } from './components/BillToModal';
 import { useJobPricing } from './hooks/useJobPricing';
 import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
+import { priceChangesOf, repricedNote } from './priceChanges';
 
 /*
  * One invoice: its header, the jobs on it, and the money of whichever job is
@@ -46,6 +58,7 @@ export function InvoiceDetailPage() {
   const [adding, setAdding] = useState(false);
   const [sending, setSending] = useState(false);
   const [billToOpen, setBillToOpen] = useState(false);
+  const [confirmApprove, setConfirmApprove] = useState(false);
 
   const invoice = useQuery({
     queryKey: ['invoice', invoiceId],
@@ -71,6 +84,18 @@ export function InvoiceDetailPage() {
     flash(note);
   };
   const failed = (e: Error) => flash(e.message);
+  /*
+   * A job's price moved (hand edit, Reprice or a card/quote switch): its price
+   * history may have a new row, and the quote-vs-invoice report reads the
+   * line's total and where it was priced from. The order's own quotes carry the
+   * same log into Task History, so that copy goes stale too.
+   */
+  const priceMoved = (next: InvoiceDetailDto, lineId: string) => {
+    void qc.invalidateQueries({ queryKey: ['invoice-line-price-log', invoiceId, lineId] });
+    void qc.invalidateQueries({ queryKey: ['quote-report'] });
+    const consignmentId = next.lines.find((l) => l.id === lineId)?.consignment.id;
+    if (consignmentId) void qc.invalidateQueries({ queryKey: ['consignment-quotes', consignmentId] });
+  };
 
   const setStatus = useMutation({
     mutationFn: (status: 'OPEN' | 'CLOSED') => api.updateInvoice(invoiceId, { status }),
@@ -118,13 +143,30 @@ export function InvoiceDetailPage() {
   const editLine = useMutation({
     mutationFn: (vars: { lineId: string; body: Parameters<typeof api.editInvoiceLine>[2] }) =>
       api.editInvoiceLine(invoiceId, vars.lineId, vars.body),
-    onSuccess: (r) => landed(r, 'Price updated'),
+    onSuccess: (r, vars) => {
+      landed(r, 'Price updated');
+      priceMoved(r, vars.lineId);
+    },
     onError: failed,
   });
 
   const reprice = useMutation({
     mutationFn: (lineId: string) => api.repriceInvoiceLine(invoiceId, lineId),
-    onSuccess: (r) => landed(r, 'Re-priced from the rate card'),
+    onSuccess: (r, lineId) => {
+      landed(r, repricedNote(r, lineId));
+      priceMoved(r, lineId);
+    },
+    onError: failed,
+  });
+
+  /** Admin only: charge one row of a quoted job from the rate card or the quote. */
+  const switchSource = useMutation({
+    mutationFn: (vars: { lineId: string; key: string; source: 'CARD' | 'QUOTE' }) =>
+      api.setInvoiceLinePriceSource(invoiceId, vars.lineId, { key: vars.key, source: vars.source }),
+    onSuccess: (r, vars) => {
+      landed(r, `Price switched to ${vars.source === 'CARD' ? 'card' : 'quoted'} price.`);
+      priceMoved(r, vars.lineId);
+    },
     onError: failed,
   });
 
@@ -166,7 +208,11 @@ export function InvoiceDetailPage() {
   });
 
   const busy =
-    editLine.isPending || reprice.isPending || removeLine.isPending || setStatus.isPending;
+    editLine.isPending ||
+    reprice.isPending ||
+    removeLine.isPending ||
+    setStatus.isPending ||
+    switchSource.isPending;
 
   if (invoice.isPending) {
     return <p className="p-4 text-[12px] text-muted-foreground sm:p-6">Loading…</p>;
@@ -177,6 +223,11 @@ export function InvoiceDetailPage() {
 
   const line = inv.lines.find((l) => l.id === selected) ?? null;
   const subTotal = inv.baseTotal + inv.serviceTotal + inv.levyTotal;
+  // Quoted prices that differ from the rate card: approving them is a
+  // decision, so they are put in front of whoever approves.
+  const changes = priceChangesOf(inv);
+  const qs = inv.quoteSummary;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   return (
     /*
@@ -262,7 +313,7 @@ export function InvoiceDetailPage() {
               size="sm"
               leadingIcon={<Icon name="check" size={14} />}
               disabled={approve.isPending || inv.lines.length === 0}
-              onClick={() => approve.mutate()}
+              onClick={() => (changes.length > 0 ? setConfirmApprove(true) : approve.mutate())}
             >
               Approve &amp; lock
             </Button>
@@ -377,6 +428,14 @@ export function InvoiceDetailPage() {
       {/* ----------------------------------------- consignments + prices */}
       <div className="flex flex-1 flex-col gap-4 px-3 pb-3 sm:px-4 sm:pb-4 xl:min-h-0 xl:flex-row xl:overflow-auto">
         <div className="min-w-0 xl:flex-1">
+          {qs.quotedJobs > 0 && (
+            <p className="mb-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+              {`${plural(qs.quotedJobs, 'job', 'jobs')} priced from quotes · ${plural(qs.changedPrices, 'price', 'prices')} changed from rate card · ${signedMoney(qs.deltaVsCard)} vs card`}
+              {qs.jobsWithoutCardPrice > 0 && ` · ${qs.jobsWithoutCardPrice} with no rate card price`}
+              {qs.mismatchedQuotes > 0 &&
+                ` · ${plural(qs.mismatchedQuotes, 'quote', 'quotes')} didn't match their order`}
+            </p>
+          )}
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
               Consignment details ({inv.lines.length})
@@ -439,6 +498,20 @@ export function InvoiceDetailPage() {
                       {l.consignment.receiver.city}
                     </span>
                     {l.edited && <span className="ml-1 text-amber-600">· edited</span>}
+                    {l.priceSource === 'QUOTE' && (
+                      <span className="ml-1 text-sky-700">· quoted</span>
+                    )}
+                    {l.priceSource === 'QUOTE' &&
+                      l.cardGrandTotal !== null &&
+                      Math.round((l.grandTotal - l.cardGrandTotal) * 100) !== 0 && (
+                        <span
+                          className="ml-1 rounded bg-sky-100 px-1 py-px font-mono text-[10px] text-sky-800"
+                          title="This job's total against what the rate card would charge"
+                        >
+                          {signedMoney(l.grandTotal - l.cardGrandTotal)} vs card
+                        </span>
+                      )}
+                    {l.quoteNote && <span className="ml-1 text-amber-600">· quote mismatch</span>}
                   </span>
                   <span className="text-right font-mono">{l.consignment.qty}</span>
                   <span className="text-right font-mono">{money(l.baseAmount)}</span>
@@ -468,6 +541,7 @@ export function InvoiceDetailPage() {
           <div className="flex flex-col rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] xl:sticky xl:top-0 xl:min-h-[440px]">
             {line ? (
               <InvoicePricePanel
+                invoiceId={inv.id}
                 line={line}
                 editable={!locked}
                 busy={busy}
@@ -475,6 +549,9 @@ export function InvoiceDetailPage() {
                 onSave={(body) => editLine.mutate({ lineId: line.id, body })}
                 onReprice={() => reprice.mutate(line.id)}
                 onRemove={() => removeLine.mutate(line.id)}
+                onSwitchSource={(key, source) =>
+                  switchSource.mutate({ lineId: line.id, key, source })
+                }
               />
             ) : (
               <p className="text-[12px] text-muted-foreground">
@@ -497,6 +574,31 @@ export function InvoiceDetailPage() {
         busy={addLines.isPending}
         onClose={() => setAdding(false)}
         onAdd={(ids) => addLines.mutate(ids)}
+      />
+
+      <ConfirmDialog
+        open={confirmApprove}
+        title="Approve with price changes?"
+        confirmLabel="Approve invoice"
+        busy={approve.isPending}
+        onCancel={() => setConfirmApprove(false)}
+        onConfirm={() =>
+          approve.mutate(undefined, { onSettled: () => setConfirmApprove(false) })
+        }
+        body={
+          <div className="flex flex-col gap-2">
+            <ul className="flex max-h-[280px] flex-col gap-1 overflow-auto text-[12px]">
+              {changes.map((c, i) => (
+                <li key={`${c.orderNo}-${c.label}-${i}`}>
+                  {`${c.orderNo} · ${c.label}: rate card ${c.card === null ? 'none' : money(c.card)} → charged ${money(c.charged)} — ${c.reason}`}
+                </li>
+              ))}
+            </ul>
+            <p className="text-[12px] font-medium">
+              Total vs rate card: {signedMoney(qs.deltaVsCard)}
+            </p>
+          </div>
+        }
       />
 
       <BillToModal

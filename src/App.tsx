@@ -14,6 +14,7 @@ import { ZoneBookEditorPage } from '@/features/finance/ZoneBookEditorPage';
 import { ZoneMapPage } from '@/features/finance/ZoneMapPage';
 import { InvoicesPage } from '@/features/finance/InvoicesPage';
 import { InvoiceDetailPage } from '@/features/finance/InvoiceDetailPage';
+import { QuotesPage } from '@/features/finance/QuotesPage';
 import { RateCardsPage } from '@/features/finance/RateCardsPage';
 import { RateCardEditorPage } from '@/features/finance/RateCardEditorPage';
 import { RateCardTestPage } from '@/features/finance/RateCardTestPage';
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="/finance/service-zones/:bookId/map" element={<ZoneMapPage />} />
         <Route path="/finance/invoices" element={<InvoicesPage />} />
         <Route path="/finance/invoices/:invoiceId" element={<InvoiceDetailPage />} />
+        <Route path="/finance/quotes" element={<QuotesPage />} />
         <Route path="/finance/rate-cards" element={<RateCardsPage />} />
         <Route path="/finance/rate-cards/:cardId" element={<RateCardEditorPage />} />
         <Route path="/finance/rate-cards/:cardId/test" element={<RateCardTestPage />} />

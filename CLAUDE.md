@@ -72,6 +72,16 @@ src/
 - **Route planning** — `usePlannedRoute` / `useRouteActions` under `['routes','driver',id]`, deliberately
   *not* under `['consignments']`: a route redraw costs an OSRM call, and refetching it on every unrelated
   task edit would be waste.
+- **Quotes** — `src/features/quotes/`. `quoteDraft.ts` is the pure draft model (no React) and mirrors the
+  backend's `quotes.rules.ts` field list, precision and "changed" test exactly — keep them in step.
+  `useQuoteDraft` drives `QuoteEditor`, which every surface shares: `QuickQuoteModal` (button beside
+  *New consignment*, with `CustomerPicker` — phone search first, then "+ New customer"), `OrderQuoteTab`
+  (the **Quoted price** tab in `NewConsignmentCard` / `TaskCardModal`) and `OrderQuoteReadonly` in
+  `ViewTaskModal`, whose price-log entries `historyMerge.ts` folds into Task History. The server
+  recalculates every save, so the client only sends inputs, overrides, reasons and the `calcHash` it was
+  shown. **Finance → Quotes** is `features/finance/QuotesPage.tsx` at `/finance/quotes` (the four
+  `/api/quote-reports` views). On an invoice, `InvoicePricePanel` shows Rate card | Quoted | Charged per
+  row and renders "Use card / quoted price" **only for admins** — the backend enforces the same.
 
 **The store/actions split**: mutations in `store/*Provider.tsx` are toast-free and only invalidate;
 toasts live in `features/*/hooks/use*Actions.ts` and fire **after** the server answers. Copy that split.

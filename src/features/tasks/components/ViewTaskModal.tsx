@@ -3,16 +3,19 @@
  * Read-only apart from the release letter, which operators attach here.
  * Edit → opens the Task Card.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Card, Icon, Modal, StatusChip, Tabs } from '@/ui';
 import { dash } from '@/domain/format';
-import type { Task } from '@/domain/types';
+import type { HistoryEvent, Task } from '@/domain/types';
 import { ItemsEditor } from './ItemsEditor';
 import { PodPanel } from './PodPanel';
 import { OrderDocumentsCard } from './OrderDocumentsCard';
 import { PriorityChip } from './taskColumns';
 import { api } from '@/lib/api';
 import { openPdfInTab } from '@/lib/print';
+import { OrderQuoteReadonly } from '@/features/quotes/components/OrderQuoteReadonly';
+import { mergeHistory } from '@/features/quotes/historyMerge';
 
 interface ViewTaskModalProps {
   open: boolean;
@@ -35,17 +38,42 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 const TABS = [
   { value: 'details', label: 'Details' },
   { value: 'pod', label: 'Proof of Delivery' },
+  { value: 'quote', label: 'Quoted price' },
 ];
+
+/** Task History rows shown before "Show all". */
+const HISTORY_ROWS = 6;
+const NO_HISTORY: HistoryEvent[] = [];
 
 export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTaskModalProps) {
   const [tab, setTab] = useState('details');
 
   const [printing, setPrinting] = useState<'label' | 'docket' | 'pod' | null>(null);
   const [printError, setPrintError] = useState('');
+  const [showAllHistory, setShowAllHistory] = useState(false);
+
+  /*
+    The price log rides along with the order's quotes. A failed load is not
+    this card's problem — Task History simply falls back to the tracking
+    events, and the Quoted price tab reports the error itself.
+  */
+  const orderQuotes = useQuery({
+    queryKey: ['consignment-quotes', task?.id ?? ''],
+    queryFn: () => api.getOrderQuotes(task!.id),
+    enabled: open && !!task,
+  });
+  const priceLog = orderQuotes.data?.priceLog;
+  const history = useMemo(
+    () => (task ? mergeHistory(task.history, priceLog ?? []) : NO_HISTORY),
+    [task, priceLog],
+  );
 
   // Reopening a different order should not land on the previous one's POD tab.
   useEffect(() => {
-    if (open) setTab('details');
+    if (open) {
+      setTab('details');
+      setShowAllHistory(false);
+    }
   }, [open, task?.id]);
 
   if (!task) return null;
@@ -140,6 +168,8 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
     >
       {tab === 'pod' ? (
         <PodPanel consignmentId={task.id} orderNo={task.orderNo || task.id} />
+      ) : tab === 'quote' ? (
+        <OrderQuoteReadonly key={task.id} consignmentId={task.id} />
       ) : (
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* Left */}
@@ -198,7 +228,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
 
           <Card title="Task History">
             <div className="flex flex-col gap-2.5">
-              {task.history.slice(0, 4).map((h, i) => (
+              {(showAllHistory ? history : history.slice(0, HISTORY_ROWS)).map((h, i) => (
                 <div key={i} className="text-sm">
                   <div className="text-primary">{h.text}</div>
                   <div className="text-xs text-muted-foreground">
@@ -206,6 +236,13 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
                   </div>
                 </div>
               ))}
+              {history.length > HISTORY_ROWS && (
+                <div>
+                  <Button variant="ghost" size="sm" onClick={() => setShowAllHistory((v) => !v)}>
+                    {showAllHistory ? 'Show fewer' : `Show all (${history.length})`}
+                  </Button>
+                </div>
+              )}
             </div>
           </Card>
         </div>

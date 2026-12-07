@@ -24,6 +24,8 @@ import type { SummaryRow } from '@/domain/mappers';
 export const CONSIGNMENTS_KEY = ['consignments'] as const;
 export const DRIVERS_KEY = ['drivers'] as const;
 export const REFERENCE_KEY = ['reference'] as const;
+/** An order's quotes are `[...CONSIGNMENT_QUOTES_KEY, id]`; the server derives `locked` from its status. */
+export const CONSIGNMENT_QUOTES_KEY = ['consignment-quotes'] as const;
 
 /** One page is plenty at this volume; filtering stays client-side in derive.ts. */
 const PAGE_SIZE = 100;
@@ -84,7 +86,12 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   const statusM = useMutation({
     mutationFn: ({ id, status }: { id: string; status: TaskStatus }) =>
       api.changeStatus(id, status),
-    onSuccess: invalidateAll,
+    onSuccess: (_dto, { id }) => {
+      invalidateAll();
+      // Its quotes carry `locked`, worked out from the status: a cached copy would
+      // keep the editor open on an order that has started moving.
+      void qc.invalidateQueries({ queryKey: [...CONSIGNMENT_QUOTES_KEY, id] });
+    },
   });
 
   const createM = useMutation({

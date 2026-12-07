@@ -28,6 +28,7 @@ const FINANCE: { label: string; icon: IconName; path: string }[] = [
   // First, because billing is the thing people come to Finance for; the
   // catalogues below it are set up once and rarely revisited.
   { label: 'Invoices', icon: 'receipt', path: '/finance/invoices' },
+  { label: 'Quotes', icon: 'note', path: '/finance/quotes' },
   { label: 'Additional Services', icon: 'receipt', path: '/finance/additional-services' },
   { label: 'Freight Items', icon: 'box', path: '/finance/freight-items' },
   { label: 'Service Levels', icon: 'truck', path: '/finance/service-levels' },

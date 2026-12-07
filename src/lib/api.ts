@@ -819,6 +819,17 @@ export interface RoutePlaceInput {
   label?: string;
 }
 
+/** `?a=1&b=2` from the values that are set; undefined, null, '' and false are left out. */
+function queryOf(params: object): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '' || v === false) continue;
+    qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
 /* -------------------------------------------------------------------- endpoints */
 
 export const api = {
@@ -1332,6 +1343,52 @@ export const api = {
   },
 
   mapDrivers: () => get<{ data: MapDriverDto[] }>('/api/map/drivers'),
+
+  /* ------------------------------------------------------------- quotes */
+  // Operator+ everywhere. Drivers never see a price.
+
+  /** Prices a draft and stores nothing. */
+  calculateQuote: (body: CalculateQuotePayload) => post<QuoteCalcDto>('/api/quotes/calculate', body),
+  /** A quick quote (no order). With `ref`, the next version of that quick quote. */
+  saveQuickQuote: (body: SaveQuickQuotePayload) => post<QuoteDetailDto>('/api/quotes', body),
+  getQuote: (id: string) => get<QuoteDetailDto>(`/api/quotes/${id}`),
+
+  getOrderQuotes: (consignmentId: string) =>
+    get<OrderQuotesDto>(`/api/consignments/${consignmentId}/quotes`),
+  saveOrderQuote: (consignmentId: string, body: SaveOrderQuotePayload) =>
+    post<OrderQuotesDto>(`/api/consignments/${consignmentId}/quotes`, body),
+
+  /* ------------------------------------------------------ quote reports */
+  // Business-day ranges (YYYY-MM-DD, inclusive); omitted → the last 30 days.
+
+  listSavedQuotes: (p: SavedQuotesParams = {}) =>
+    get<SavedQuotesPageDto>(`/api/quote-reports/saved${queryOf(p)}`),
+  quoteReportChanges: (p: ReportRange & { groupBy: QuoteChangesGroupBy }) =>
+    get<QuoteChangesDto>(`/api/quote-reports/changes${queryOf(p)}`),
+  quoteReportGaps: (p: ReportRange = {}) =>
+    get<QuoteGapsDto>(`/api/quote-reports/gaps${queryOf(p)}`),
+  quoteReportVsInvoice: (p: ReportRange & { clientId?: string } = {}) =>
+    get<QuoteVsInvoiceDto>(`/api/quote-reports/vs-invoice${queryOf(p)}`),
+
+  /* ---------------------------------------------------- customer picker */
+
+  /** Phone (any formatting), name, contact, code prefix or email. At least 2 characters. */
+  searchClients: async (q: string) =>
+    (await get<{ rows: ClientSearchDto[] }>(`/api/clients/search?q=${encodeURIComponent(q)}`)).rows,
+  /** Operator quick-create; the server generates the code. 409 on a duplicate phone or name. */
+  quickCreateClient: (body: QuickClientPayload) => post<QuickClientDto>('/api/clients/quick', body),
+
+  /* ------------------------------------------------ invoice price source */
+
+  /** Admin only: charge one row of a quoted job from the rate card or the quote. */
+  setInvoiceLinePriceSource: (
+    id: string,
+    lineId: string,
+    body: { key: string; source: 'CARD' | 'QUOTE' },
+  ) => post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/price-source`, body),
+  /** The job's price history: quotes saved for it and every switch. */
+  invoiceLinePriceLog: async (id: string, lineId: string) =>
+    (await get<{ rows: PriceLogDto[] }>(`/api/invoices/${id}/lines/${lineId}/price-log`)).rows,
 };
 
 
@@ -1600,6 +1657,15 @@ export interface InvoicePriceLineDto {
   sortOrder: number;
   /** Only the carriage rows. Levy and tax are computed and never typed over. */
   editable: boolean;
+  /** Quoted jobs only: the row's rate-card price; null when the card had none (or not quoted). */
+  cardAmount: number | null;
+  /** Quoted jobs only: the row's price from the saved quote. */
+  quotedAmount: number | null;
+  /** Which side this row is charged from; null for a hand-edited row or a job with no quote. */
+  source: 'CARD' | 'QUOTE' | null;
+  /** The quote's typed reason for differing from the card, and who gave it. */
+  reason: string | null;
+  reasonBy: string | null;
 }
 
 export interface InvoicedPartyDto {
@@ -1646,6 +1712,16 @@ export interface InvoiceLineDto {
   ratingNotes: string | null;
   /** True once someone overrode an amount. Reprice clears it. */
   edited: boolean;
+  /** CARD for every job not priced from a saved quote. */
+  priceSource: 'CARD' | 'QUOTE';
+  /** The saved quote this job was priced against, if any. */
+  quote: { id: string; ref: string; version: number; createdAt: string; createdBy: string } | null;
+  /** Why the saved quote was not used (another customer or service level). */
+  quoteNote: string | null;
+  cardLevyPct: number | null;
+  quotedLevyPct: number | null;
+  cardGrandTotal: number | null;
+  quotedGrandTotal: number | null;
   priceLines: InvoicePriceLineDto[];
 }
 
@@ -1694,6 +1770,8 @@ export interface InvoiceDto {
   approvedBy: { id: string; email: string } | null;
   approvedAt: string | null;
   consignmentCount: number;
+  /** Quoted prices changed from the rate card with a reason (hand edits not counted). */
+  priceChangeCount: number;
 }
 
 /** One email of an invoice, as the server recorded it after it was accepted. */
@@ -1712,6 +1790,14 @@ export interface InvoiceDetailDto extends InvoiceDto {
   sends: InvoiceSendDto[];
   /** One entry per distinct levy rate, which is how the PDF prints them. */
   levyBreakdown: Array<{ pct: number; amount: number; label: string }>;
+  /** How much of this invoice came from saved quotes. */
+  quoteSummary: {
+    quotedJobs: number;
+    changedPrices: number;
+    deltaVsCard: number;
+    jobsWithoutCardPrice: number;
+    mismatchedQuotes: number;
+  };
   totalQty: number;
   totalWeightLb: number;
 }
@@ -1746,6 +1832,11 @@ export interface InvoiceableJobDto {
   taxAmount: number;
   grandTotal: number;
   warnings: string[];
+  /** Present only when the job has a current saved quote. */
+  priceSource?: 'CARD' | 'QUOTE';
+  /** Why the saved quote was not used (another customer or service level). */
+  quoteNote?: string | null;
+  cardGrandTotal?: number | null;
 }
 
 /** A job that could be invoiced, listed without a price. */
@@ -1995,4 +2086,389 @@ export interface UnlinkedDriverDto {
   id: string;
   name: string;
   code: string | null;
+}
+
+/* --- quotes ---------------------------------------------------------------
+ * The same names and shapes the backend's quotes.dto.ts, quoteReports.rules.ts
+ * and clients.service.ts return. Money and percentages are numbers; dates are
+ * ISO strings; `pricedOn` is a YYYY-MM-DD business day. Not to be confused with
+ * QuoteLineDto / QuoteZoneDto / QuotePayload above, which belong to the rate
+ * card's price tester.
+ */
+
+export type QuoteValueField =
+  | 'base'
+  | 'freeKm'
+  | 'ratePerKm'
+  | 'freeWaitMinutes'
+  | 'waitRatePerMinute'
+  | 'levyPct';
+export type QuoteMatchReason =
+  | 'NO_CARD'
+  | 'CARD_NOT_IN_FORCE'
+  | 'INVALID_POSTCODE'
+  | 'POSTCODE_NOT_IN_ZONE'
+  | 'NO_RATE_FOR_LEVEL';
+export type DistanceProblem = 'UNAVAILABLE' | 'BUDGET' | 'NO_ROUTE';
+/** Where a service line's card price came from. */
+export type ServiceCardSource = 'CARD' | 'STANDARD' | 'NONE';
+
+export interface QuoteCalcLineDto {
+  key: string;
+  kind: 'BASE' | 'DISTANCE' | 'SERVICE' | 'LEVY' | 'TAX';
+  label: string;
+  detail: string | null;
+  amount: number;
+}
+export interface QuoteTotalsDto {
+  lines: QuoteCalcLineDto[];
+  subTotal: number;
+  taxAmount: number;
+  total: number;
+}
+export interface QuoteValueDto {
+  card: number | null;
+  final: number | null;
+  changed: boolean;
+}
+export interface QuoteServiceDto {
+  additionalServiceId: string | null;
+  name: string;
+  isAfterHours: boolean;
+  cardPrice: number;
+  cardSource: ServiceCardSource;
+  price: number;
+  changed: boolean;
+}
+export interface QuoteMatchDto {
+  status: 'MATCHED' | 'NO_MATCH';
+  reasonCode: QuoteMatchReason | null;
+  message: string | null;
+  /** YYYY-MM-DD business day used to pick the card. */
+  pricedOn: string;
+  /** The card considered (also for some NO_MATCH reasons). */
+  card: { id: string | null; name: string } | null;
+  zone: { id: string | null; name: string; matched: string | null; via: 'FULL' | 'FSA' | null } | null;
+  zoneListName: string | null;
+  routeRateId: string | null;
+}
+export interface QuoteDistanceDto {
+  km: number | null;
+  metres: number | null;
+  source: 'GOOGLE' | 'TYPED' | null;
+  problem: DistanceProblem | null;
+  message: string | null;
+}
+export interface QuoteAfterHoursDto {
+  available: boolean;
+  serviceId: string | null;
+  name: string | null;
+  suggested: boolean | null;
+  included: boolean;
+  lockedOn: boolean;
+  inside: boolean | null;
+  note: string | null;
+  needsTimes: boolean;
+}
+export interface WaitingTermsDto {
+  freeMinutes: number | null;
+  ratePerMinute: number | null;
+  text: string;
+}
+
+export interface QuoteCalcDto {
+  inputsKey: string;
+  calcHash: string;
+  client: { id: string | null; name: string; code: string; taxExempt: boolean; walkIn: boolean };
+  serviceLevel: { id: string; name: string };
+  match: QuoteMatchDto;
+  distance: QuoteDistanceDto;
+  afterHours: QuoteAfterHoursDto;
+  values: Record<QuoteValueField, QuoteValueDto>;
+  /** The After Hour row (isAfterHours) is last, and only when included. */
+  services: QuoteServiceDto[];
+  /** NO_MATCH: the automatic reason text. */
+  autoReason: string | null;
+  /** Changes that need a typed reason. */
+  needsReason: { key: string; label: string }[];
+  taxPct: number;
+  currency: string;
+  /** At card values, card prices and the card's After Hour rule; null when NO_MATCH. */
+  card: QuoteTotalsDto | null;
+  /** At final values (missing NO_MATCH values count as 0). */
+  final: QuoteTotalsDto;
+  waitingTerms: WaitingTermsDto;
+  blockers: string[];
+  complete: boolean;
+  warnings: string[];
+}
+
+export interface QuoteAddressDto {
+  line1: string;
+  city: string;
+  province: string | null;
+  postcode: string | null;
+  lat: number;
+  lng: number;
+}
+export interface QuoteChangeDto {
+  field: string;
+  label: string;
+  from: string | null;
+  to: string;
+  reason: string;
+  automatic: boolean;
+  impact: number | null;
+}
+export interface StoredQuoteDto {
+  id: string;
+  ref: string;
+  version: number;
+  isCurrent: boolean;
+  consignmentId: string | null;
+  orderNo: string | null;
+  fromQuickQuote: boolean;
+  sourceQuoteId: string | null;
+  client: { id: string | null; name: string; code: string; taxExempt: boolean };
+  serviceLevel: { id: string | null; name: string };
+  /** Non-After-Hour services (for re-opening). */
+  additionalServiceIds: string[];
+  pickup: QuoteAddressDto;
+  drop: QuoteAddressDto;
+  pickupAfter: string | null;
+  deliverBefore: string | null;
+  distance: { km: number; metres: number | null; source: 'GOOGLE' | 'TYPED'; note: string | null };
+  match: QuoteMatchDto;
+  values: Record<QuoteValueField, { card: number | null; final: number; changed: boolean }>;
+  afterHours: { suggested: boolean | null; included: boolean; inside: boolean | null; note: string | null };
+  services: QuoteServiceDto[];
+  changes: QuoteChangeDto[];
+  taxPct: number;
+  currency: string;
+  card: QuoteTotalsDto | null;
+  final: QuoteTotalsDto;
+  waitingTerms: WaitingTermsDto;
+  warnings: string[];
+  createdAt: string;
+  createdBy: { id: string | null; name: string | null; email: string };
+}
+export interface QuoteSummaryDto {
+  id: string;
+  ref: string;
+  version: number;
+  isCurrent: boolean;
+  consignmentId: string | null;
+  orderNo: string | null;
+  fromQuickQuote: boolean;
+  clientName: string;
+  serviceLevelName: string;
+  dropPostcode: string;
+  match: 'MATCHED' | 'NO_MATCH';
+  matchMessage: string | null;
+  total: number;
+  cardTotal: number | null;
+  /** Non-automatic changes. */
+  changeCount: number;
+  createdAt: string;
+  /** Name, else email. */
+  createdBy: string;
+}
+export interface PriceLogDto {
+  id: string;
+  at: string;
+  event: 'QUOTE_SAVED' | 'VALUE_CHANGED' | 'LINE_SOURCE_SWITCHED';
+  actor: { id: string | null; name: string | null; email: string | null };
+  quoteId: string | null;
+  quoteRef: string | null;
+  quoteVersion: number | null;
+  consignmentId: string | null;
+  orderNo: string | null;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  invoiceLineId: string | null;
+  clientName: string | null;
+  field: string | null;
+  label: string | null;
+  from: string | null;
+  to: string | null;
+  reason: string | null;
+  amount: number | null;
+  message: string;
+}
+export interface QuoteDetailDto {
+  quote: StoredQuoteDto;
+  versions: QuoteSummaryDto[];
+  priceLog: PriceLogDto[];
+}
+export interface OrderQuotesDto {
+  consignmentId: string;
+  orderNo: string;
+  status: string;
+  locked: boolean;
+  /** inputsKey of the SAVED order; null when it cannot be quoted. */
+  orderInputsKey: string | null;
+  /** e.g. ['Service level', 'Drop postcode']. */
+  orderMissing: string[];
+  current: StoredQuoteDto | null;
+  /** This order's lineage, newest first (current included). */
+  versions: QuoteSummaryDto[];
+  sourceQuickQuote: QuoteSummaryDto | null;
+  /** [] when there is no current quote or nothing changed. */
+  changedSinceQuote: string[];
+  /** Newest first, at most 200. */
+  priceLog: PriceLogDto[];
+}
+
+export interface SavedQuotesPageDto {
+  rows: QuoteSummaryDto[];
+  total: number;
+  page: number;
+  pageSize: 50;
+}
+export type QuoteChangesGroupBy = 'operator' | 'client' | 'level' | 'field';
+export interface QuoteChangesRowDto {
+  key: string;
+  label: string;
+  quotes: number;
+  changedQuotes: number;
+  changes: number;
+  delta: number;
+}
+export interface QuoteChangesDto {
+  groupBy: QuoteChangesGroupBy;
+  from: string;
+  to: string;
+  rows: QuoteChangesRowDto[];
+  totals: { quotes: number; changedQuotes: number; changes: number; delta: number };
+}
+export interface QuoteGapItemDto {
+  key: string;
+  label: string;
+  hint: string;
+  count: number;
+  lastAt: string;
+  lastQuoteId: string;
+  lastQuoteRef: string;
+}
+export interface QuoteGapGroupDto {
+  reasonCode: QuoteMatchReason;
+  label: string;
+  count: number;
+  items: QuoteGapItemDto[];
+}
+export interface QuoteGapsDto {
+  from: string;
+  to: string;
+  total: number;
+  groups: QuoteGapGroupDto[];
+}
+export interface QuoteVsInvoiceJobDto {
+  lineId: string;
+  consignmentId: string;
+  orderNo: string;
+  clientId: string | null;
+  clientName: string;
+  quoteId: string;
+  quoteRef: string;
+  quoteVersion: number;
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceStatus: 'OPEN' | 'CLOSED' | 'APPROVED';
+  invoiceDate: string;
+  quoted: number;
+  invoiced: number;
+  diff: number;
+  priceSource: 'CARD' | 'QUOTE';
+}
+export interface QuoteVsInvoiceClientDto {
+  clientId: string | null;
+  clientName: string;
+  jobs: number;
+  quoted: number;
+  invoiced: number;
+  diff: number;
+}
+export interface QuoteVsInvoiceDto {
+  from: string;
+  to: string;
+  clients: QuoteVsInvoiceClientDto[];
+  jobs: QuoteVsInvoiceJobDto[];
+}
+
+export interface ClientSearchDto {
+  id: string;
+  name: string;
+  code: string;
+  contactName: string | null;
+  phone: string | null;
+  email: string | null;
+  matchedBy: 'PHONE' | 'NAME' | 'CODE' | 'EMAIL';
+}
+export interface QuickClientDto {
+  id: string;
+  name: string;
+  code: string;
+  contactName: string | null;
+  phone: string;
+  email: string | null;
+}
+
+/* Request bodies (every one is .strict() server-side: an unknown key is a 400). */
+
+export interface QuoteAddressPayload {
+  line1: string;
+  city: string;
+  province: string | null;
+  postcode: string | null;
+  lat: number;
+  lng: number;
+}
+export interface CalculateQuotePayload {
+  /** null = Walk-in. */
+  clientId: string | null;
+  serviceLevelId: string;
+  additionalServiceIds: string[];
+  pickup: QuoteAddressPayload;
+  drop: QuoteAddressPayload & { postcode: string };
+  pickupAfter: string | null;
+  deliverBefore: string | null;
+  /** null = use the suggestion. */
+  afterHours: boolean | null;
+  typedKm: number | null;
+  overrides: Partial<Record<QuoteValueField, number>>;
+  serviceOverrides: { additionalServiceId: string; price: number }[];
+}
+export interface SaveQuickQuotePayload extends CalculateQuotePayload {
+  reasons: Record<string, string>;
+  calcHash: string;
+  /** Re-save → the next version of this quick quote. */
+  ref?: string;
+}
+export interface SaveOrderQuotePayload {
+  afterHours: boolean;
+  typedKm: number | null;
+  overrides: Partial<Record<QuoteValueField, number>>;
+  serviceOverrides: { additionalServiceId: string; price: number }[];
+  reasons: Record<string, string>;
+  calcHash: string;
+  fromQuickQuote: boolean;
+  sourceQuoteId: string | null;
+}
+export interface QuickClientPayload {
+  name: string;
+  phone: string;
+  email?: string | null;
+  company?: string | null;
+}
+/** YYYY-MM-DD business days, inclusive. Omitted → the server's default range. */
+export interface ReportRange {
+  from?: string;
+  to?: string;
+}
+export interface SavedQuotesParams extends ReportRange {
+  q?: string;
+  kind?: 'ALL' | 'QUICK' | 'ORDER';
+  match?: 'MATCHED' | 'NO_MATCH';
+  allVersions?: boolean;
+  page?: number;
 }

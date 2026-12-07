@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Checkbox, Icon, Input, Modal, Select } from '@/ui';
+import { Badge, Button, Checkbox, Icon, Input, Modal, Select } from '@/ui';
 import { cn } from '@/lib/utils';
 import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { useToast } from '@/components/Toast';
@@ -182,7 +182,10 @@ export function InvoicesPage() {
                   'w-full border-b border-l-2 border-l-transparent px-4 py-2.5 text-left text-[12px] last:border-b-0 hover:bg-accent',
                 )}
               >
-                <span className="font-mono font-medium text-foreground">{inv.number}</span>
+                <span className="flex min-w-0 flex-wrap items-center gap-1">
+                  <span className="font-mono font-medium text-foreground">{inv.number}</span>
+                  <PriceChangeTag n={inv.priceChangeCount} />
+                </span>
                 <span className="font-mono text-muted-foreground">{day(inv.invoiceDate)}</span>
                 <span className="min-w-0 truncate">
                   <span className="font-medium text-foreground">{inv.client.name}</span>{' '}
@@ -237,6 +240,21 @@ export function InvoicesPage() {
   );
 }
 
+/* ------------------------------------------------------- price change tag */
+
+/**
+ * Quoted prices on this invoice that differ from the rate card, with a reason.
+ * Small on purpose: it says "look before approving", nothing more.
+ */
+function PriceChangeTag({ n }: { n: number }) {
+  if (n <= 0) return null;
+  return (
+    <Badge tone="warning" style={{ fontSize: 10, paddingInline: 4 }}>
+      {n} price change{n === 1 ? '' : 's'}
+    </Badge>
+  );
+}
+
 /* ------------------------------------------------------------ phone card */
 
 /** One invoice on a phone: who, when, where it stands and what it comes to. */
@@ -255,8 +273,11 @@ function InvoiceCard({ inv, onOpen }: { inv: InvoiceRow; onOpen: () => void }) {
       className="flex w-full flex-col gap-1.5 rounded-xl border bg-card px-3 py-2.5 text-left text-[12px] hover:bg-accent"
     >
       <span className="flex w-full items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-mono text-[13px] font-semibold text-foreground">
-          {inv.number}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-mono text-[13px] font-semibold text-foreground">
+            {inv.number}
+          </span>
+          <PriceChangeTag n={inv.priceChangeCount} />
         </span>
         <span
           className={cn(

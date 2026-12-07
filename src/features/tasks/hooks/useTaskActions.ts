@@ -7,6 +7,7 @@
  * request still looked like a success.
  */
 import { useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTasksStore } from '@/store/TasksProvider';
 import { useToast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
@@ -37,6 +38,7 @@ function reason(e: unknown): string {
 export function useTaskActions() {
   const store = useTasksStore();
   const { flash } = useToast();
+  const qc = useQueryClient();
 
   return useMemo(
     () => ({
@@ -57,15 +59,26 @@ export function useTaskActions() {
           return null;
         }
       },
-      update: async (id: string, values: TaskFormValues, items: TaskItem[]) => {
+      /** Resolves true once saved, false when the save failed (both after their flash). */
+      update: async (id: string, values: TaskFormValues, items: TaskItem[]): Promise<boolean> => {
         try {
           await store.update(id, values, items);
-          flash('Consignment saved');
         } catch (e) {
           flash(`Could not save: ${reason(e)}`);
+          return false;
         }
+        flash('Consignment saved');
+        /*
+         * The order's quotes carry `changedSinceQuote`, worked out by the server
+         * against the live order — so an edit makes any cached copy wrong. Awaited
+         * so an open Edit window's refetch lands before the caller saves a quote
+         * version and writes that answer into the same key; a closed one is only
+         * marked stale and refetches when View or Edit next mounts it.
+         */
+        await qc.invalidateQueries({ queryKey: ['consignment-quotes', id] });
+        return true;
       },
     }),
-    [store, flash],
+    [store, flash, qc],
   );
 }
