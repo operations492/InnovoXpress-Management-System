@@ -97,7 +97,13 @@ export function ClientServicesField({
   const q = query.trim().toLowerCase();
   const match = (r: Row) => !q || r.name.toLowerCase().includes(q);
 
-  const offered = new Set([...theirRows, ...standardRows].map((r) => r.id));
+  // Every row the dropdown lists, by id. The two lists never share an id (the
+  // standard one drops anything in theirs), and theirs goes in last regardless,
+  // so a charge resolves to the customer's price before the standard one.
+  const offered = useMemo(
+    () => new Map([...standardRows, ...theirRows].map((r) => [r.id, r] as const)),
+    [standardRows, theirRows],
+  );
   const nameOf = (id: string) => all.find((s) => s.id === id)?.name ?? id;
 
   /*
@@ -112,6 +118,18 @@ export function ClientServicesField({
 
   const count = value.length;
   const loading = catalogue.isPending || (Boolean(clientId) && theirs.isPending);
+
+  /*
+   * A chip's price is read from the dropdown's own rows, so the two cannot
+   * disagree. None while either list loads — otherwise a chip would flash the
+   * standard price before the customer's own arrives — and none for a charge no
+   * longer offered: a chip with no price beats one that says $0.00.
+   */
+  const priceOf = (id: string): number | null => {
+    if (loading) return null;
+    const rate = offered.get(id)?.rate;
+    return typeof rate === 'number' && Number.isFinite(rate) ? rate : null;
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -251,6 +269,7 @@ export function ClientServicesField({
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {value.map((id) => {
             const orphan = isOrphan(id);
+            const price = priceOf(id);
             return (
               <span
                 key={id}
@@ -266,6 +285,12 @@ export function ClientServicesField({
                   {nameOf(id)}
                   {orphan && ' · no longer offered'}
                 </span>
+                {/* Outside the truncated name, so a long name cannot hide it. */}
+                {price !== null && (
+                  <span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-muted-foreground">
+                    {` · ${money(price)}`}
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label={`Remove ${nameOf(id)}`}
