@@ -108,6 +108,42 @@ describe('QuotesPage', () => {
     expect(screen.getByRole('button', { name: 'last Q-000042' })).toBeInTheDocument();
   });
 
+  it('opens a saved quote from anywhere on its row, not only its button', async () => {
+    vi.mocked(api.listSavedQuotes).mockResolvedValue({
+      rows: [
+        {
+          id: 'q7',
+          ref: 'Q-000123',
+          version: 2,
+          isCurrent: true,
+          consignmentId: null,
+          orderNo: null,
+          fromQuickQuote: true,
+          clientName: 'Jane Doe',
+          serviceLevelName: 'Expedite',
+          dropPostcode: 'L5B 1M2',
+          match: 'MATCHED',
+          matchMessage: null,
+          total: 113,
+          cardTotal: 113,
+          changeCount: 0,
+          createdAt: '2026-12-01T15:00:00.000Z',
+          createdBy: 'Sana Ops',
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    });
+    // Left loading, so the modal shows the title it was opened with.
+    const getQuote = vi.spyOn(api, 'getQuote').mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    await userEvent.click(screen.getByRole('tab', { name: 'Saved quotes' }));
+    await userEvent.click(await screen.findByText('L5B 1M2'));
+    expect(await screen.findByText('Quote Q-000123 v2')).toBeInTheDocument();
+    expect(getQuote).toHaveBeenCalledWith('q7');
+  });
+
   it('carries the waiting note on quote vs invoice', async () => {
     renderPage();
     await userEvent.click(screen.getByRole('tab', { name: 'Quote vs invoice' }));

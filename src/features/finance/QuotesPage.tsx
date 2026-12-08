@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Button, Card, Checkbox, DataTable, Icon, Input, Modal, Select, Tabs, type ColumnDef } from '@/ui';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   api,
   type QuoteChangesGroupBy,
@@ -187,6 +188,83 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h2 className={`${LABEL} mb-2`}>{children}</h2>;
 }
 
+/** Pointer and focus ring for a row that opens a quote; table rows already tint on hover. */
+const OPEN_ROW =
+  'cursor-pointer outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50';
+
+/**
+ * Makes a whole row open its quote, by click or by Enter/Space while the row
+ * itself has focus. Buttons and links inside the row stop their own clicks, and
+ * a key pressed on them is theirs, so nothing opens twice.
+ */
+function openRow(open: () => void) {
+  return {
+    tabIndex: 0,
+    onClick: open,
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      open();
+    },
+  };
+}
+
+const alignClass = (a?: 'left' | 'right' | 'center') =>
+  a === 'right' ? 'text-right' : a === 'center' ? 'text-center' : undefined;
+
+/**
+ * DataTable's markup with every row opening its quote. DataTable takes no row
+ * handler, so the two lists that open a quote render through this instead.
+ */
+function OpenableTable<Row>({
+  columns,
+  rows,
+  rowKey,
+  emptyText,
+  onOpen,
+}: {
+  columns: ColumnDef<Row>[];
+  rows: Row[];
+  rowKey: (row: Row) => string;
+  emptyText: string;
+  onOpen: (row: Row) => void;
+}) {
+  return (
+    <div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {columns.map((c) => (
+              <TableHead key={c.key} className={alignClass(c.align)} style={c.width ? { width: c.width } : undefined}>
+                {c.header ?? c.key}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
+                {emptyText}
+              </TableCell>
+            </TableRow>
+          ) : (
+            rows.map((row) => (
+              <TableRow key={rowKey(row)} className={OPEN_ROW} {...openRow(() => onOpen(row))}>
+                {columns.map((c) => (
+                  <TableCell key={c.key} className={alignClass(c.align)}>
+                    {c.render ? c.render(row) : String((row as Record<string, unknown>)[c.key] ?? '')}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------- Price changes */
 
 const GROUPS: { value: QuoteChangesGroupBy; label: string }[] = [
@@ -284,22 +362,32 @@ function GapsTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q: Open
       {groups.map((g) => (
         <Card key={g.reasonCode} title={`${g.label} · ${g.count}`}>
           <ul className="flex flex-col divide-y">
-            {g.items.map((item) => (
-              <li key={item.key} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-                  <span className="font-medium text-foreground">{item.label}</span>
-                  <span className={`${NUM} font-mono text-[12px] text-muted-foreground`}>{item.count}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onOpenQuote({ id: item.lastQuoteId, ref: item.lastQuoteRef, version: null })}
-                  >
-                    last {item.lastQuoteRef}
-                  </Button>
-                </div>
-                <span className="text-[12px] text-muted-foreground">{item.hint}</span>
-              </li>
-            ))}
+            {g.items.map((item) => {
+              const open = () => onOpenQuote({ id: item.lastQuoteId, ref: item.lastQuoteRef, version: null });
+              return (
+                <li
+                  key={item.key}
+                  className={`flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0 transition-colors hover:bg-muted/50 ${OPEN_ROW}`}
+                  {...openRow(open)}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+                    <span className="font-medium text-foreground">{item.label}</span>
+                    <span className={`${NUM} font-mono text-[12px] text-muted-foreground`}>{item.count}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        open();
+                      }}
+                    >
+                      last {item.lastQuoteRef}
+                    </Button>
+                  </div>
+                  <span className="text-[12px] text-muted-foreground">{item.hint}</span>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       ))}
@@ -338,6 +426,8 @@ function VsInvoiceTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q:
     },
   ];
 
+  const openJob = (r: QuoteVsInvoiceJobDto) => onOpenQuote({ id: r.quoteId, ref: r.quoteRef, version: r.quoteVersion });
+
   const jobColumns: ColumnDef<QuoteVsInvoiceJobDto>[] = [
     { key: 'orderNo', header: 'Order', render: (r) => <span className="font-mono text-[12px]">{r.orderNo}</span> },
     { key: 'clientName', header: 'Customer', render: (r) => r.clientName },
@@ -348,7 +438,10 @@ function VsInvoiceTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q:
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => onOpenQuote({ id: r.quoteId, ref: r.quoteRef, version: r.quoteVersion })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openJob(r);
+          }}
         >
           {r.quoteRef} v{r.quoteVersion}
         </Button>
@@ -361,6 +454,7 @@ function VsInvoiceTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q:
         <Link
           to={`/finance/invoices/${r.invoiceId}`}
           className="font-mono text-[12px] text-foreground underline-offset-2 hover:underline"
+          onClick={(e) => e.stopPropagation()}
         >
           {r.invoiceNumber}
         </Link>
@@ -414,11 +508,12 @@ function VsInvoiceTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q:
           <section>
             <SectionTitle>Jobs</SectionTitle>
             <div className={TABLE_WRAP}>
-              <DataTable
+              <OpenableTable
                 columns={jobColumns}
                 rows={report.data?.jobs ?? []}
                 rowKey={(r) => r.lineId}
                 emptyText="No invoiced quotes in this period."
+                onOpen={openJob}
               />
             </div>
           </section>
@@ -479,12 +574,21 @@ function SavedTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q: Ope
     placeholderData: keepPreviousData,
   });
 
+  const openSaved = (r: QuoteSummaryDto) => onOpenQuote({ id: r.id, ref: r.ref, version: r.version });
+
   const columns: ColumnDef<QuoteSummaryDto>[] = [
     {
       key: 'ref',
       header: 'Quote',
       render: (r) => (
-        <Button variant="ghost" size="sm" onClick={() => onOpenQuote({ id: r.id, ref: r.ref, version: r.version })}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            openSaved(r);
+          }}
+        >
           {r.ref} v{r.version}
         </Button>
       ),
@@ -561,11 +665,12 @@ function SavedTab({ params, onOpenQuote }: { params: Range; onOpenQuote: (q: Ope
 
       {reportStatus({ query: list, what: 'the saved quotes' }) ?? (
         <div className={TABLE_WRAP}>
-          <DataTable
+          <OpenableTable
             columns={columns}
             rows={list.data?.rows ?? []}
             rowKey={(r) => r.id}
             emptyText="No quotes in this period."
+            onOpen={openSaved}
           />
           <Pager
             page={page}
