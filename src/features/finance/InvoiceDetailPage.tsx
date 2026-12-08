@@ -14,7 +14,13 @@ import {
 } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
-import { api, type InvoiceDetailDto, type InvoiceStatusDto } from '@/lib/api';
+import {
+  api,
+  type InvoiceDetailDto,
+  type InvoiceStatusDto,
+  type UseCardPricesDto,
+} from '@/lib/api';
+import { useAuth } from '@/state/AuthProvider';
 import { businessDate } from '@/domain/businessTime';
 import { signedMoney } from '@/features/quotes/format';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
@@ -53,12 +59,16 @@ export function InvoiceDetailPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { flash } = useToast();
+  // Presentation only: the server refuses the admin-only actions to anyone else.
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [sending, setSending] = useState(false);
   const [billToOpen, setBillToOpen] = useState(false);
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const [confirmCard, setConfirmCard] = useState(false);
 
   const invoice = useQuery({
     queryKey: ['invoice', invoiceId],
@@ -85,7 +95,8 @@ export function InvoiceDetailPage() {
   };
   const failed = (e: Error) => flash(e.message);
   /*
-   * A job's price moved (hand edit, Reprice or a card/quote switch): its price
+   * A job's price moved (hand edit, Reprice, a card/quote switch or a quote
+   * version picked): its price
    * history may have a new row, and the quote-vs-invoice report reads the
    * line's total and where it was priced from. The order's own quotes carry the
    * same log into Task History, so that copy goes stale too.
@@ -170,6 +181,35 @@ export function InvoiceDetailPage() {
     onError: failed,
   });
 
+  /** Admin only: price one job from a chosen saved quote version, or the rate card alone. */
+  const pickQuote = useMutation({
+    mutationFn: (vars: { lineId: string; quoteId: string | null }) =>
+      api.setInvoiceLineQuote(invoiceId, vars.lineId, vars.quoteId),
+    onSuccess: (r, vars) => {
+      landed(r, pickQuoteNote(r, vars.lineId, vars.quoteId));
+      priceMoved(r, vars.lineId);
+    },
+    onError: failed,
+  });
+
+  /*
+   * Admin only: every job repriced from the rate card as if it had no quote.
+   * Jobs the card cannot price are left as they were and named in the toast.
+   * Many prices may have moved, so every job's history and quotes go stale.
+   */
+  const cardPrices = useMutation({
+    mutationFn: () => api.applyInvoiceCardPrices(invoiceId),
+    onSuccess: (r) => {
+      landed(r.invoice, cardPricesNote(r));
+      void qc.invalidateQueries({ queryKey: ['invoice-line-price-log', invoiceId] });
+      void qc.invalidateQueries({ queryKey: ['quote-report'] });
+      for (const l of r.invoice.lines) {
+        void qc.invalidateQueries({ queryKey: ['consignment-quotes', l.consignment.id] });
+      }
+    },
+    onError: failed,
+  });
+
   const removeLine = useMutation({
     mutationFn: (lineId: string) => api.removeInvoiceLine(invoiceId, lineId),
     onSuccess: (r) => landed(r, 'Job removed and returned to the pool'),
@@ -212,7 +252,9 @@ export function InvoiceDetailPage() {
     reprice.isPending ||
     removeLine.isPending ||
     setStatus.isPending ||
-    switchSource.isPending;
+    switchSource.isPending ||
+    pickQuote.isPending ||
+    cardPrices.isPending;
 
   if (invoice.isPending) {
     return <p className="p-4 text-[12px] text-muted-foreground sm:p-6">Loading…</p>;
@@ -228,6 +270,11 @@ export function InvoiceDetailPage() {
   const changes = priceChangesOf(inv);
   const qs = inv.quoteSummary;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // A quoted job has a card price only if the card matched it; any other job
+  // only if it was priced on a card at all.
+  const cardPriceable = inv.lines.some((l) =>
+    l.priceSource === 'QUOTE' ? l.cardGrandTotal !== null : l.rateCardId !== null,
+  );
 
   return (
     /*
@@ -399,7 +446,17 @@ export function InvoiceDetailPage() {
           <Fact label="Total items" value={String(inv.totalQty)} mono />
           <Fact label="Total weight" value={`${inv.totalWeightLb} lb`} mono />
           <Fact label="Currency" value={inv.currency} mono />
-          <Fact label="Tax rate" value={inv.taxPct === 0 ? 'Exempt' : `${inv.taxPct}%`} mono />
+          {/* The invoice's rate; a job may carry its own, which the totals use. */}
+          <Fact
+            label="Tax rate"
+            value={inv.taxPct === 0 ? 'Exempt' : `${inv.taxPct}%`}
+            note={
+              inv.lines.some((l) => Number(l.taxPct ?? inv.taxPct) !== Number(inv.taxPct))
+                ? 'some jobs differ'
+                : undefined
+            }
+            mono
+          />
         </Panel>
 
         <Panel title="Price summary">
@@ -440,16 +497,31 @@ export function InvoiceDetailPage() {
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
               Consignment details ({inv.lines.length})
             </span>
-            {open && (
-              <Button
-                variant="utility"
-                size="sm"
-                leadingIcon={<Icon name="plus" size={14} />}
-                onClick={() => setAdding(true)}
-              >
-                Add jobs
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {isAdmin && !locked && inv.lines.length > 0 && (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  disabled={busy || !cardPriceable}
+                  title={
+                    cardPriceable ? undefined : 'No job on this invoice has a rate card price'
+                  }
+                  onClick={() => setConfirmCard(true)}
+                >
+                  Use rate card price
+                </Button>
+              )}
+              {open && (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  leadingIcon={<Icon name="plus" size={14} />}
+                  onClick={() => setAdding(true)}
+                >
+                  Add jobs
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-xl border bg-card">
@@ -552,6 +624,7 @@ export function InvoiceDetailPage() {
                 onSwitchSource={(key, source) =>
                   switchSource.mutate({ lineId: line.id, key, source })
                 }
+                onPickQuote={(quoteId) => pickQuote.mutate({ lineId: line.id, quoteId })}
               />
             ) : (
               <p className="text-[12px] text-muted-foreground">
@@ -596,6 +669,29 @@ export function InvoiceDetailPage() {
             </ul>
             <p className="text-[12px] font-medium">
               Total vs rate card: {signedMoney(qs.deltaVsCard)}
+            </p>
+          </div>
+        }
+      />
+
+      <ConfirmDialog
+        open={confirmCard}
+        title="Use rate card prices?"
+        confirmLabel="Use rate card prices"
+        busy={cardPrices.isPending}
+        onCancel={() => setConfirmCard(false)}
+        onConfirm={() =>
+          cardPrices.mutate(undefined, { onSettled: () => setConfirmCard(false) })
+        }
+        body={
+          <div className="flex flex-col gap-2 text-[12px]">
+            <p>
+              Every job on this invoice is priced from the rate card, as if it had no quote.
+              Quoted prices and hand edits on those jobs are replaced.
+            </p>
+            <p>Jobs the rate card can&apos;t price are skipped and left as they are.</p>
+            <p className="text-muted-foreground">
+              A quote version can still be picked again on any job afterwards.
             </p>
           </div>
         }
@@ -785,6 +881,32 @@ function SendInvoiceModal({
 
 /* ----------------------------------------------------------- fragments */
 
+/** "Priced 4 jobs from the rate card · 2 skipped: A (why); B (why)", the first three named. */
+/*
+ * What a picked quote version actually did, read from the job as it came back:
+ * a version that does not fit the order (another customer or service level) is
+ * refused and the card prices the job, so the pick alone cannot say.
+ */
+function pickQuoteNote(r: InvoiceDetailDto, lineId: string, quoteId: string | null): string {
+  const l = r.lines.find((x) => x.id === lineId);
+  if (l?.priceSource === 'QUOTE') {
+    return l.quote ? `Priced from quote ${l.quote.ref} v${l.quote.version}` : 'Priced from quote';
+  }
+  if (quoteId) return l?.quoteNote || 'The quote could not be used — priced from the rate card';
+  return 'Priced from the rate card';
+}
+
+function cardPricesNote(r: UseCardPricesDto): string {
+  const priced = `Priced ${r.priced} job${r.priced === 1 ? '' : 's'} from the rate card`;
+  if (r.skipped.length === 0) return priced;
+  const named = r.skipped
+    .slice(0, 3)
+    .map((s) => `${s.orderNo} (${s.reason})`)
+    .join('; ');
+  const more = r.skipped.length - 3;
+  return `${priced} · ${r.skipped.length} skipped: ${named}${more > 0 ? ` +${more} more` : ''}`;
+}
+
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border bg-card">
@@ -842,12 +964,24 @@ function DateFact({
   );
 }
 
-function Fact({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Fact({
+  label,
+  value,
+  mono,
+  note,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  /** A muted qualifier after the value. */
+  note?: string;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-[11px]">
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span className={cn('min-w-0 truncate text-right text-foreground', mono && 'font-mono')}>
         {value}
+        {note && <span className="font-sans text-muted-foreground">{` · ${note}`}</span>}
       </span>
     </div>
   );

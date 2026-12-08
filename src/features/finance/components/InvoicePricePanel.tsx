@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Icon, Input } from '@/ui';
 import { WaitBreakdown } from './WaitBreakdown';
@@ -23,10 +23,11 @@ import {
  * rows are grouped into collapsible sections that can be corrected, one group
  * at a time.
  *
- * Levy and Tax are shown and never edited. They are percentages of the rows
+ * Levy and Tax AMOUNTS are never typed. They are percentages of the rows
  * above them, so typing over one would make the invoice disagree with its own
  * arithmetic and turn the printed "Levy 27.5%" into a label rather than a
- * fact. They have no Update button for the same reason.
+ * fact. Their percentages can be changed — the levy % and this job's tax % —
+ * and the server works the amount out again from the new rate.
  */
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -39,8 +40,8 @@ type PriceSide = 'CARD' | 'QUOTE';
  * The rows of a quoted job an admin may charge from the other side.
  *
  * Keyed on the row's kind, never on `p.editable`: that flag means "may be
- * typed over", and the levy and the After Hour row are not typeable yet are
- * exactly the rows whose card and quoted prices can differ.
+ * typed over", and the levy's amount is not typeable yet is exactly a row
+ * whose card and quoted prices can differ.
  */
 const SWITCHABLE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING', 'SERVICE', 'LEVY'];
 /** Rows that can be typed over, so a null source means "typed by hand". */
@@ -66,8 +67,18 @@ const GROUPS: Array<{ id: GroupId; label: string; kinds: PriceLineKindDto[] }> =
   { id: 'TAX', label: 'Tax', kinds: ['TAX'] },
 ];
 
-/** Only these two groups can be corrected; the other two are derived. */
+/**
+ * Only these two groups' amounts can be typed. Levy and tax are derived: their
+ * groups offer the rate instead (`RATE_GROUPS`).
+ */
 const WRITABLE: GroupId[] = ['BASE', 'SERVICE'];
+/** Groups whose percentage, not amount, can be changed. */
+const RATE_GROUPS: GroupId[] = ['LEVY', 'TAX'];
+
+/** The value the version picker uses for "the rate card, no quote". */
+const CARD_ONLY = '__card__';
+
+type QuoteVersions = Awaited<ReturnType<typeof api.getOrderQuotes>>['versions'];
 
 type Draft = { base: string; distance: string; waiting: string };
 
@@ -77,13 +88,19 @@ function draftOf(line: InvoiceLineDto): Draft {
   return { base: amount('BASE'), distance: amount('DISTANCE'), waiting: amount('WAITING') };
 }
 
+type Rates = { levy: string; tax: string };
+
+/** `taxPct` is the line's effective rate: its own if typed, else the invoice's. */
+function ratesOf(line: InvoiceLineDto): Rates {
+  return { levy: String(line.levyPct ?? 0), tax: String(line.taxPct ?? 0) };
+}
+
 /**
  * The service charges a person may correct, by price-line key.
  *
- * `editable` is decided by the server from how the charge got here: one an
- * operator ticked is theirs to re-price, one the system added from the clock
- * is not, because changing it would let the invoice disagree with the rule
- * that produced it.
+ * `editable` is the server's word. Every service charge is typeable now — the
+ * After Hour charge too, even when the system added it from the clock. A typed
+ * price stands until a Reprice puts the system's back.
  */
 function svcOf(line: InvoiceLineDto): Record<string, string> {
   return Object.fromEntries(
@@ -111,6 +128,11 @@ export interface InvoicePricePanelProps {
   onRemove: () => void;
   /** Charge one row of a quoted job from the rate card or the quote (admins only). */
   onSwitchSource: (key: string, source: PriceSide) => void;
+  /**
+   * Price the whole job from one saved version of its quote, or from the
+   * rate card only when `null` (admins only).
+   */
+  onPickQuote: (quoteId: string | null) => void;
   /** Absent when the invoice is closed — jobs may not leave a closed invoice. */
   canRemove: boolean;
 }
@@ -124,12 +146,14 @@ export function InvoicePricePanel({
   onReprice,
   onRemove,
   onSwitchSource,
+  onPickQuote,
   canRemove,
 }: InvoicePricePanelProps) {
   const { user } = useAuth();
   const [draft, setDraft] = useState<Draft>(() => draftOf(line));
   const [svc, setSvc] = useState<Record<string, string>>(() => svcOf(line));
   const [manual, setManual] = useState(() => manualOf(line));
+  const [rates, setRates] = useState<Rates>(() => ratesOf(line));
   // Base and services open by default: those are the two anyone came to change.
   const [open, setOpen] = useState<Set<GroupId>>(() => new Set<GroupId>(['BASE', 'SERVICE']));
   const [notesOpen, setNotesOpen] = useState(false);
@@ -143,7 +167,21 @@ export function InvoicePricePanel({
    * not handle invoices). Operators still see both prices and the reasons.
    * The server enforces the same rule; this only decides what is offered.
    */
-  const canSwitch = editable && quoted && user.role === 'admin';
+  const isAdmin = user.role === 'admin';
+  const canSwitch = editable && quoted && isAdmin;
+
+  /*
+   * Which saved version of the quote prices the job — or none, the rate card
+   * only — is the admin's call as well. Asked for every job, not only quoted
+   * ones: a job switched to the card alone has to be able to come back.
+   */
+  const quotes = useQuery({
+    queryKey: ['consignment-quotes', line.consignment.id],
+    queryFn: () => api.getOrderQuotes(line.consignment.id),
+    enabled: isAdmin && editable,
+  });
+  const versions: QuoteVersions = quotes.data?.versions ?? [];
+  const canPick = isAdmin && editable && versions.length > 0;
 
   const priceLog = useQuery({
     queryKey: ['invoice-line-price-log', invoiceId, line.id],
@@ -156,6 +194,7 @@ export function InvoicePricePanel({
     setDraft(draftOf(line));
     setSvc(svcOf(line));
     setManual(manualOf(line));
+    setRates(ratesOf(line));
   }, [line]);
 
   const n = (v: string) => {
@@ -236,12 +275,19 @@ export function InvoicePricePanel({
           )}
         </div>
 
-        {quoted && (
-          <span className="self-start rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
-            {line.quote
-              ? `Priced from quote ${line.quote.ref} v${line.quote.version} · ${line.quote.createdBy}`
-              : 'Priced from quote'}
-          </span>
+        {(quoted || canPick) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {quoted && (
+              <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
+                {line.quote
+                  ? `Priced from quote ${line.quote.ref} v${line.quote.version} · ${line.quote.createdBy}`
+                  : 'Priced from quote'}
+              </span>
+            )}
+            {canPick && (
+              <QuotePicker line={line} versions={versions} busy={busy} onPick={onPickQuote} />
+            )}
+          </div>
         )}
 
         {/* The quote was for another customer or service level, so the card
@@ -324,15 +370,17 @@ export function InvoicePricePanel({
         {GROUPS.map((g) => {
           const rows = rowsOf(g.kinds);
           // A group with nothing in it is hidden rather than shown empty —
-          // except Additional services, which is where new lines are added.
-          if (rows.length === 0 && !(g.id === 'SERVICE' && editable)) return null;
+          // except where something can be added: new lines under Additional
+          // services, and a levy or tax by giving the job a rate.
+          if (rows.length === 0 && !(editable && g.id !== 'BASE')) return null;
 
           const subtotal = rows.reduce((s, p) => s + p.amount, 0);
           const isOpen = open.has(g.id);
           const writable = editable && WRITABLE.includes(g.id);
+          const rated = editable && RATE_GROUPS.includes(g.id);
 
           return (
-            <div key={g.id} className="overflow-hidden rounded-md border">
+            <div key={g.id} data-group={g.id} className="overflow-hidden rounded-md border">
               <button
                 type="button"
                 onClick={() => toggle(g.id)}
@@ -366,6 +414,27 @@ export function InvoicePricePanel({
                     </div>
                   )}
 
+                  {rated && g.id === 'LEVY' && (
+                    <RateField
+                      label="Levy %"
+                      value={rates.levy}
+                      saved={Number(line.levyPct ?? 0)}
+                      busy={busy}
+                      onChange={(v) => setRates((r) => ({ ...r, levy: v }))}
+                      onSave={(levyPct) => onSave({ levyPct })}
+                    />
+                  )}
+                  {rated && g.id === 'TAX' && (
+                    <RateField
+                      label="Tax %"
+                      value={rates.tax}
+                      saved={Number(line.taxPct ?? 0)}
+                      busy={busy}
+                      onChange={(v) => setRates((r) => ({ ...r, tax: v }))}
+                      onSave={(taxPct) => onSave({ taxPct })}
+                    />
+                  )}
+
                   <div className="overflow-hidden rounded-md border bg-card">
                     <div className="grid grid-cols-[1fr_104px] gap-2 border-b bg-muted px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
                       <span>Title</span>
@@ -377,7 +446,6 @@ export function InvoicePricePanel({
                         key={p.id}
                         p={p}
                         editable={editable}
-                        quoted={quoted}
                         value={
                           p.kind === 'BASE'
                             ? draft.base
@@ -453,9 +521,13 @@ export function InvoicePricePanel({
                         </div>
                       ))}
 
-                    {rows.length === 0 && manual.length === 0 && (
+                    {rows.length === 0 && (g.id !== 'SERVICE' || manual.length === 0) && (
                       <p className="px-2 py-2 text-[10px] text-muted-foreground">
-                        No additional charges on this job.
+                        {g.id === 'LEVY'
+                          ? 'No levy on this job.'
+                          : g.id === 'TAX'
+                            ? 'No tax on this job.'
+                            : 'No additional charges on this job.'}
                       </p>
                     )}
 
@@ -478,10 +550,16 @@ export function InvoicePricePanel({
                     </Button>
                   )}
 
-                  {!writable && (
+                  {rated ? (
                     <p className="mt-1.5 text-[10px] text-muted-foreground">
-                      Worked out from the rows above, so there is nothing to type here.
+                      The amount is worked out from the %, so only the % can be changed.
                     </p>
+                  ) : (
+                    !writable && (
+                      <p className="mt-1.5 text-[10px] text-muted-foreground">
+                        Worked out from the rows above, so there is nothing to type here.
+                      </p>
+                    )
                   )}
                 </div>
               )}
@@ -743,38 +821,143 @@ function SwitchAction({
   );
 }
 
+/*
+ * Which saved version of the job's quote prices it, or the rate card alone.
+ *
+ * A native select rather than `@/ui`'s Select: that one cannot disable a
+ * single option, and the rate card has to be refused — not quietly ignored —
+ * when it has no price for this job.
+ */
+function QuotePicker({
+  line,
+  versions,
+  busy,
+  onPick,
+}: {
+  line: InvoiceLineDto;
+  versions: QuoteVersions;
+  busy: boolean;
+  onPick: (quoteId: string | null) => void;
+}) {
+  const id = useId();
+  const noCard = line.priceSource === 'QUOTE' && line.cardGrandTotal === null;
+  // What actually priced the job. A quote that did not match the order (the
+  // card priced it, `quoteNote` says why) is not the chosen version.
+  const inUse = line.priceSource === 'QUOTE' ? line.quote : null;
+  const value = inUse ? inUse.id : CARD_ONLY;
+  // The version charged is always offered, even if the list has not caught up with it.
+  const unlisted = inUse ? !versions.some((v) => v.id === inUse.id) : false;
+
+  return (
+    <span className="flex items-center gap-1.5">
+      <label htmlFor={id} className="text-[10px] text-muted-foreground">
+        Priced from
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={busy}
+        onChange={(e) => onPick(e.target.value === CARD_ONLY ? null : e.target.value)}
+        className="h-7 min-w-0 rounded-md border border-input bg-transparent px-2 text-[11px] text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+      >
+        <option value={CARD_ONLY} disabled={noCard}>
+          {noCard ? 'Rate card price — no card price' : 'Rate card price'}
+        </option>
+        {versions.map((v) => (
+          <option key={v.id} value={v.id}>
+            {`${v.ref} v${v.version}${v.isCurrent ? ' · current' : ''} · ${money(v.total)}`}
+          </option>
+        ))}
+        {unlisted && inUse && (
+          <option value={inUse.id}>{`${inUse.ref} v${inUse.version}`}</option>
+        )}
+      </select>
+    </span>
+  );
+}
+
+/*
+ * The levy's or the tax's percentage. Only the rate is offered: the amount is
+ * worked out from it on the server, so the invoice cannot disagree with its
+ * own arithmetic. Saved on its own, like every other group.
+ */
+function RateField({
+  label,
+  value,
+  saved,
+  busy,
+  onChange,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  /** The rate the server last returned, so an unchanged value is not re-sent. */
+  saved: number;
+  busy: boolean;
+  onChange: (v: string) => void;
+  onSave: (pct: number) => void;
+}) {
+  const id = useId();
+  const pct = value.trim() === '' ? NaN : Math.round(Number(value) * 100) / 100;
+  const ok = Number.isFinite(pct) && pct >= 0 && pct <= 100 && pct !== saved;
+
+  return (
+    <div className="mb-1.5 flex items-center justify-end gap-2">
+      <label htmlFor={id} className="text-[11px] text-muted-foreground">
+        {label}
+      </label>
+      <Input
+        id={id}
+        align="right"
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ width: 72 }}
+      />
+      <Button
+        variant="primary"
+        size="sm"
+        aria-label={`Update ${label}`}
+        disabled={busy || !ok}
+        leadingIcon={<Icon name="check" size={13} />}
+        onClick={() => onSave(pct)}
+      >
+        Update
+      </Button>
+    </div>
+  );
+}
+
 function GroupRow({
   p,
   editable,
-  quoted,
   value,
   onChange,
 }: {
   p: InvoicePriceLineDto;
   editable: boolean;
-  /** The job is priced from a quote: every row's own detail is the truth. */
-  quoted: boolean;
   value: string;
   onChange: (v: string) => void;
 }) {
   // `p.editable` is the server's word on whether this particular row may be
   // typed over; `editable` is whether the invoice as a whole is still open.
+  // The After Hour charge is typeable now even when the system added it, so
+  // its own detail ("after hours", "quoted price") is what is shown.
   const canType = editable && p.editable;
 
   return (
     <div className="grid grid-cols-[1fr_104px] items-center gap-2 border-b px-2 py-1.5 text-[11px] last:border-b-0">
       <span className="min-w-0 truncate text-foreground">
         {p.label}
-        {p.detail && (
-          <span className="ml-1 text-[10px] text-muted-foreground">
-            {/* On a quoted job the After Hour row says "quoted price" or "not
-                in quote" — replacing that would hide where the charge came from. */}
-            {!quoted && p.kind === 'SERVICE' && !p.editable ? 'added by the system' : p.detail}
-          </span>
-        )}
+        {p.detail && <span className="ml-1 text-[10px] text-muted-foreground">{p.detail}</span>}
       </span>
       {canType ? (
-        <Input align="right" value={value} onChange={(e) => onChange(e.target.value)} />
+        <Input
+          align="right"
+          aria-label={p.label}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
       ) : (
         <span className="text-right font-mono">{money(p.amount)}</span>
       )}

@@ -1385,6 +1385,18 @@ export const api = {
     lineId: string,
     body: { key: string; source: 'CARD' | 'QUOTE' },
   ) => post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/price-source`, body),
+  /**
+   * Admin only: price one job from a chosen saved version of its quote, or
+   * `null` for the rate card alone. Kept on the line, so Reprice honours it.
+   */
+  setInvoiceLineQuote: (id: string, lineId: string, quoteId: string | null) =>
+    post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/quote`, { quoteId }),
+  /**
+   * Admin only: reprice every job from the rate card as if it had no quote.
+   * A job the card cannot price is skipped, left as it was, and listed.
+   */
+  applyInvoiceCardPrices: (id: string) =>
+    post<UseCardPricesDto>(`/api/invoices/${id}/use-card-price`),
   /** The job's price history: quotes saved for it and every switch. */
   invoiceLinePriceLog: async (id: string, lineId: string) =>
     (await get<{ rows: PriceLogDto[] }>(`/api/invoices/${id}/lines/${lineId}/price-log`)).rows,
@@ -1654,7 +1666,11 @@ export interface InvoicePriceLineDto {
   detail: string | null;
   amount: number;
   sortOrder: number;
-  /** Only the carriage rows. Levy and tax are computed and never typed over. */
+  /**
+   * Rows whose amount can be typed over, the After Hours charge included even
+   * when the system added it. Levy and tax amounts are computed and never typed
+   * over; only their rates are edited.
+   */
   editable: boolean;
   /** Quoted jobs only: the row's rate-card price; null when the card had none (or not quoted). */
   cardAmount: number | null;
@@ -1693,6 +1709,12 @@ export interface InvoiceLineDto {
   };
   rateCardId: string | null;
   levyPct: number;
+  /** The tax rate this line is charged at: typed for it, else the invoice's. */
+  taxPct: number;
+  /** True when an admin chose the rate card over every quote for this job. */
+  cardOnly: boolean;
+  /** The quote version an admin picked to price it; null means the current one. */
+  pickedQuoteId: string | null;
   distanceKm: number | null;
   /** Pickup + delivery wait combined, frozen on the line. */
   waitMinutes: number | null;
@@ -1895,12 +1917,25 @@ export interface EditInvoiceLinePayload {
   waitingAmount?: number;
   /**
    * Corrections to individual service charges, keyed by the price line's key.
-   * Only charges an operator ticked are accepted; one the system added from
-   * the clock is refused rather than silently ignored.
+   * Charges an operator ticked are accepted, and so is the After Hours charge
+   * even when the system added it from the clock; any other row is refused
+   * rather than silently ignored.
    */
   serviceAmounts?: Array<{ key: string; amount: number }>;
   /** Replaces every manual line, so removing one is expressible. */
   manualLines?: Array<{ label: string; amount: number }>;
+  /** Rates only: the levy and tax amounts are always computed from them. */
+  levyPct?: number;
+  /** This line's tax rate; Reprice puts the invoice's back. */
+  taxPct?: number;
+}
+
+export interface UseCardPricesDto {
+  invoice: InvoiceDetailDto;
+  /** Jobs repriced from the rate card. */
+  priced: number;
+  /** Jobs the card could not price, left unchanged. */
+  skipped: Array<{ lineId: string; orderNo: string; reason: string }>;
 }
 
 export interface RateCardDto {
