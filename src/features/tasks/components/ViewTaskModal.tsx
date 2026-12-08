@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Card, Icon, Modal, StatusChip, Tabs } from '@/ui';
 import { dash } from '@/domain/format';
+import { isEditable } from '@/domain/status';
 import type { HistoryEvent, Task } from '@/domain/types';
 import { ItemsEditor } from './ItemsEditor';
 import { PodPanel } from './PodPanel';
@@ -152,8 +153,10 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
                 Driver live location
               </Button>
             )}
+            {/* Still opens the card once the order has moved: printing, documents and
+                status changes live there. It just no longer promises an edit. */}
             <Button variant="primary" size="sm" onClick={() => onEdit(task.id)}>
-              Edit Task
+              {isEditable(task.status) ? 'Edit Task' : 'Open Task Card'}
             </Button>
           </div>
         </div>
@@ -208,6 +211,13 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
               </div>
             </DetailRow>
             <DetailRow label="Destination Location">{dash(task.dest)}</DetailRow>
+            <DetailRow label="Billable distance">
+              {task.billableDistanceKm != null ? (
+                `${task.billableDistanceKm.toFixed(2)} km`
+              ) : (
+                <span className="text-muted-foreground">Not measured yet</span>
+              )}
+            </DetailRow>
             <DetailRow label="Operator notes">{dash(task.description)}</DetailRow>
           </Card>
 

@@ -504,8 +504,23 @@ export interface ConsignmentDto {
   timeline: TimelineDto[];
   /** True when a release letter is on file for this order. */
   hasReleaseLetter?: boolean;
+  /**
+   * Driving distance pickup pin → delivery pin, avoiding tolls, in km. Measured
+   * once when the order is logged (or again when a pin moves); null until
+   * measured. Optional so older fixtures still type-check.
+   */
+  billableDistanceKm?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** POST /api/consignments/distance — a measurement only; nothing is stored. */
+export interface DistancePreviewDto {
+  distanceKm: number | null;
+  distanceM: number | null;
+  /** False when the routing engine could not answer; `message` says why. */
+  available: boolean;
+  message: string | null;
 }
 
 export interface PageMeta {
@@ -1089,6 +1104,13 @@ export const api = {
 
   updateConsignment: (id: string, payload: unknown) =>
     put<ConsignmentDto>(`/api/consignments/${id}`, payload),
+
+  /**
+   * Billable distance between two pins. Measures, stores nothing; the backend
+   * shares a 1-hour cache with the measurement made on save.
+   */
+  previewDistance: (from: { lat: number; lng: number }, to: { lat: number; lng: number }) =>
+    post<DistancePreviewDto>('/api/consignments/distance', { from, to }),
 
   changeStatus: (id: string, status: string, note?: string) =>
     patch<ConsignmentDto>(`/api/consignments/${id}/status`, { status, ...(note ? { note } : {}) }),

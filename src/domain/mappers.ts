@@ -335,6 +335,7 @@ export function detailToTask(dto: ConsignmentDto): Task {
     dispatchNotes: dto.sender.instructions ?? '',
     dispatchLat: dto.sender.lat ?? null,
     dispatchLng: dto.sender.lng ?? null,
+    billableDistanceKm: dto.billableDistanceKm ?? null,
     // Ids, not names: this is what the API round-trips, and the form's picker
     // resolves them to labels against the customer's own list.
     additionalServices: (dto.additionalServices ?? []).map((s) => s.id),

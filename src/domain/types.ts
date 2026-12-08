@@ -105,6 +105,12 @@ export interface Task {
   dispatchCity: string;
   dispatchPostcode: string;
   dispatchNotes: string;
+  /**
+   * Saved driving distance pickup pin → delivery pin (avoid tolls), in km.
+   * Null until the server has measured it; absent on list rows. Optional so
+   * existing Task literals still compile.
+   */
+  billableDistanceKm?: number | null;
 
   // Time window.
   /*

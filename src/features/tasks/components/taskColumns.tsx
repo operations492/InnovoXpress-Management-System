@@ -11,6 +11,7 @@ import { Icon, IconButton, Popover, StatusChip } from '@/ui';
 import type { ColumnDef } from '@/ui';
 import { cn } from '@/lib/utils';
 import { dash } from '@/domain/format';
+import { isEditable } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { COLUMNS } from '../tasks.types';
 
@@ -125,7 +126,7 @@ export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
   const close = () => setOpen(false);
   return (
     <div className="inline-flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-      <IconButton size="sm" title="Edit task" onClick={() => h.onEdit(task.id)}>
+      <IconButton size="sm" title={isEditable(task.status) ? 'Edit task' : 'Open task card'} onClick={() => h.onEdit(task.id)}>
         <Icon name="pencil" size={15} />
       </IconButton>
       <Popover

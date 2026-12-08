@@ -57,6 +57,7 @@ import { AddressField } from './AddressAutocomplete';
 import { ClientServicesField } from './ClientServicesField';
 import { ServiceLevelField } from './ServiceLevelField';
 import { DateTimeField } from './DateTimeField';
+import { DistanceField, type SavedDistance } from './DistanceField';
 import { CustomerPicker, type PickedCustomer } from '@/features/quotes/components/CustomerPicker';
 
 /**
@@ -179,9 +180,22 @@ interface TaskFormProps {
    * when this is given, so a screen that has not adopted it shows nothing new.
    */
   serviceLevelOptions?: readonly { value: string; label: string }[];
+  /**
+   * An existing order's saved billable distance and the pins it was measured
+   * for. While the form's pins still match them the distance is shown without a
+   * request; move a pin and it is previewed afresh. Omitted for a new order.
+   */
+  savedDistance?: SavedDistance | null;
 }
 
-export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions, customerLocked = false }: TaskFormProps) {
+export function TaskForm({
+  form,
+  itemsSlot,
+  clients,
+  serviceLevelOptions,
+  customerLocked = false,
+  savedDistance = null,
+}: TaskFormProps) {
   const { watch, setValue } = form;
   const v = watch();
 
@@ -415,6 +429,15 @@ export function TaskForm({ form, itemsSlot, clients, serviceLevelOptions, custom
         </Stack>
       </Card>
       </div>
+
+      {/* -------- Billable distance (read-only, system-measured) -------- */}
+      <DistanceField
+        dispatchLat={v.dispatchLat}
+        dispatchLng={v.dispatchLng}
+        destLat={v.destLat}
+        destLng={v.destLng}
+        saved={savedDistance}
+      />
 
       {/* -------- Schedule -------- */}
       {/*

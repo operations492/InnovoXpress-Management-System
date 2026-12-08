@@ -3,7 +3,9 @@
  * a `Quoted price` tab that works out (and optionally saves a new version of)
  * the order's quote from that same form. Attachments and History live in
  * ViewTaskModal. Footer: Close · Save this quote with the order · More
- * (label/docket/POD report/change status) · Save & Close.
+ * (label/docket/POD report/change status) · Save & Close. Once an order has
+ * moved (not UNASSIGNED/ASSIGNED) the form is read-only and the footer keeps
+ * only Close and More.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -15,7 +17,7 @@ import type { TaskFormValues } from '@/domain/schemas';
 import { defaultWindows, EMPTY_TASK_FORM } from '@/domain/schemas';
 import { taskToFormValues } from '@/domain/mutations';
 import type { Task, TaskItem } from '@/domain/types';
-import { isEditable } from '@/domain/status';
+import { isEditable, statusLabel } from '@/domain/status';
 import { useToast } from '@/components/Toast';
 import { useItemsEditor } from '../hooks/useItemsEditor';
 import { TaskForm } from './TaskForm';
@@ -148,6 +150,12 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
    * never be saved without a customer: there is no walk-in to fall back on.
    */
   const orderBlockers = customerMissing(values);
+  /**
+   * Only UNASSIGNED and ASSIGNED orders can be edited; the backend refuses any
+   * other PUT with a 409. Past that the card stays open for printing, documents
+   * and status changes, but the form is read-only and there is nothing to save.
+   */
+  const editable = isEditable(task.status);
   const canTick = quoteAvailable && quote.calc !== null;
   /** Only while it can still be saved: a quote that became locked is not attempted. */
   const savingQuote = saveQuote && quoteAvailable;
@@ -237,13 +245,15 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
           <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
             Close
           </Button>
-          <Checkbox
-            checked={savingQuote}
-            disabled={!canTick}
-            onChange={(e) => setSaveQuote(e.target.checked)}
-            label={checkboxLabel}
-          />
-          {(orderBlockers.length > 0 || quoteBlocked) && (
+          {editable && (
+            <Checkbox
+              checked={savingQuote}
+              disabled={!canTick}
+              onChange={(e) => setSaveQuote(e.target.checked)}
+              label={checkboxLabel}
+            />
+          )}
+          {editable && (orderBlockers.length > 0 || quoteBlocked) && (
             <span className="min-w-0 text-xs text-muted-foreground max-lg:order-first max-lg:basis-full">
               Still needed: {[...orderBlockers, ...(quoteBlocked ? quote.blockers : [])].join(', ')}
             </span>
@@ -279,37 +289,60 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
                 </button>
               </div>
             </Popover>
-            <Button
-              variant="primary"
-              size="sm"
-              className="max-md:h-9"
-              disabled={orderBlockers.length > 0 || quoteBlocked || saving}
-              onClick={submit}
-            >
-              {saving ? 'Saving…' : 'Save & Close'}
-            </Button>
+            {editable && (
+              <Button
+                variant="primary"
+                size="sm"
+                className="max-md:h-9"
+                disabled={orderBlockers.length > 0 || quoteBlocked || saving}
+                onClick={submit}
+              >
+                {saving ? 'Saving…' : 'Save & Close'}
+              </Button>
+            )}
           </div>
         </div>
       }
     >
       {/* The form stays mounted on the quote tab: it is the quote's input. */}
       <div className={tab === 'quote' ? 'hidden' : undefined}>
-        <TaskForm
-          form={form}
-          clients={clients}
-          serviceLevelOptions={serviceLevelOptions}
-          customerLocked={!isEditable(task.status)}
-          itemsSlot={
-            <Card title="Items">
-              <ItemsEditor
-                items={items.items}
-                onAdd={items.openAdd}
-                onEdit={items.openEdit}
-                onDelete={items.remove}
-              />
-            </Card>
-          }
-        />
+        {!editable && (
+          <div role="status" className="mb-3">
+            <QuoteNote tone="info" icon={<Icon name="note" size={15} />}>
+              {statusLabel(task.status)} — this order can no longer be edited. Printing, documents and status
+              changes still work.
+            </QuoteNote>
+          </div>
+        )}
+        {/* A disabled fieldset disables every native control beneath it — inputs,
+            selects, the address picker's button, the item buttons — so a moved order
+            cannot be half-edited (a pin dragged) only to be refused on Save.
+            `contents` keeps it out of the layout. */}
+        <fieldset disabled={!editable} className="contents min-w-0 border-0 p-0 m-0">
+          <TaskForm
+            form={form}
+            clients={clients}
+            serviceLevelOptions={serviceLevelOptions}
+            customerLocked={!editable}
+            savedDistance={{
+              km: task.billableDistanceKm ?? null,
+              dispatchLat: task.dispatchLat,
+              dispatchLng: task.dispatchLng,
+              destLat: task.destLat,
+              destLng: task.destLng,
+            }}
+            itemsSlot={
+              <Card title="Items">
+                <ItemsEditor
+                  items={items.items}
+                  onAdd={items.openAdd}
+                  onEdit={items.openEdit}
+                  onDelete={items.remove}
+                />
+              </Card>
+            }
+          />
+        </fieldset>
       </div>
 
       {tab === 'quote' && (
