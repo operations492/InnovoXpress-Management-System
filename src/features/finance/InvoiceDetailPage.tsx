@@ -17,22 +17,34 @@ import { useToast } from '@/components/Toast';
 import {
   api,
   type InvoiceDetailDto,
+  type InvoiceLineDto,
   type InvoiceStatusDto,
   type UseCardPricesDto,
 } from '@/lib/api';
 import { useAuth } from '@/state/AuthProvider';
-import { businessDate } from '@/domain/businessTime';
+import { businessClock, businessDate, formatInZone } from '@/domain/businessTime';
 import { signedMoney } from '@/features/quotes/format';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
 import { BillToModal } from './components/BillToModal';
+import {
+  AdminTag,
+  CARD,
+  Chip,
+  CountChip,
+  Label,
+  NUM,
+  diffTone,
+  type ChipTone,
+} from './components/invoice-panel/invoiceUi';
 import { useJobPricing } from './hooks/useJobPricing';
 import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
 import { priceChangesOf, repricedNote } from './priceChanges';
 
 /*
- * One invoice: its header, the jobs on it, and the money of whichever job is
- * selected.
+ * One invoice: a summary strip (who is billed, its dates, what is on it and
+ * what it comes to), the jobs on it, and the prices and details of whichever
+ * job is selected, in a panel that stays in view while the list scrolls.
  *
  * Open and Closed differ in exactly one way — whether jobs may join or leave —
  * so a biller can stop the intake and still fix the numbers. Approving freezes
@@ -41,18 +53,63 @@ import { priceChangesOf, repricedNote } from './priceChanges';
  */
 
 const money = (n: number) => `$${n.toFixed(2)}`;
-/** A calendar day (invoiceDate, dueDate): the stored day, as-is. */
-const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
-/** A moment (approvedAt, sentAt, deliveredAt): the business-zone day it fell on. */
+/** Bare two-decimal figure for the jobs table, as the mockup and PriceTab's `fmt`. */
+const fig = (n: number) => n.toFixed(2);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** Whole cents: "the same as the rate card" means equal to the cent. */
+const cents = (n: number) => Math.round(n * 100);
+
+/** A calendar day (invoiceDate, dueDate) as a date picker wants it: the stored day, as-is. */
+const day = (iso: string) => iso.slice(0, 10);
+/** The same calendar day for reading, "Dec 7, 2026". Stored as midnight UTC, so read in UTC, never zoned. */
+const calendarLabel = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+/** A moment (deliveredAt in the add-jobs list): the business-zone day it fell on. */
 const momentDay = (iso: string | null) => (iso ? businessDate(iso) : '—');
+/** A moment for reading (created, approved, sent): its business-zone day, "Dec 7, 2026". */
+const momentLabel = (iso: string) =>
+  formatInZone(iso, { month: 'short', day: 'numeric', year: 'numeric' }, 'en-US');
+/** "Dec 7": the Delivered column, with the time beneath it. */
+const monthDay = (iso: string) => formatInZone(iso, { month: 'short', day: 'numeric' }, 'en-US');
 
-const GRID = 'grid min-w-[780px] grid-cols-[104px_84px_1fr_52px_84px_84px_84px_90px] gap-2 items-center';
-
-const STATUS_TONE: Record<InvoiceStatusDto, string> = {
-  OPEN: 'bg-amber-100 text-amber-800',
-  CLOSED: 'bg-sky-100 text-sky-800',
-  APPROVED: 'bg-emerald-100 text-emerald-800',
+const STATUS: Record<InvoiceStatusDto, { tone: ChipTone; label: string }> = {
+  OPEN: { tone: 'amber', label: 'Open' },
+  CLOSED: { tone: 'sky', label: 'Closed' },
+  APPROVED: { tone: 'green', label: 'Approved & locked' },
 };
+
+/*
+ * The summary strip is one column on a phone, two on a tablet and four from
+ * xl. A rule sits only between neighbours, so each column says which edge it
+ * draws at which width.
+ */
+const SUM_COL = 'min-w-0 border-[#EEEEF6] px-5 py-4';
+const SUM_EDGE = [
+  '',
+  'border-t md:border-t-0 md:border-l',
+  'border-t xl:border-t-0 xl:border-l',
+  'border-t md:border-l xl:border-t-0',
+];
+const DT = 'text-muted-foreground';
+const DD = 'min-w-0 break-words font-medium text-foreground';
+
+/* The jobs table. */
+const TH =
+  'whitespace-nowrap border-b border-border bg-muted px-2.5 py-[9px] text-left text-[11.5px] font-semibold text-muted-foreground';
+const TD =
+  'whitespace-nowrap border-b border-[#EEEEF6] px-2.5 py-[11px] align-top text-[13px] text-foreground';
+const TF =
+  'whitespace-nowrap border-t border-border bg-muted px-2.5 py-[11px] text-[13px] font-bold text-foreground';
+const RIGHT = cn(NUM, 'text-right');
+/** Base, Services, Levy and Tax: shown only where there is room. The total always is. */
+const WIDE = 'hidden min-[1500px]:table-cell';
+/** The total stays pinned to the right edge while the other columns scroll under it. */
+const PIN = 'sticky right-0 z-[1] shadow-[-1px_0_0_#EEEEF6]';
 
 export function InvoiceDetailPage() {
   const { invoiceId = '' } = useParams();
@@ -114,11 +171,6 @@ export function InvoiceDetailPage() {
     onError: failed,
   });
 
-  /*
-   * Saved on change, not behind a Save button: a date picker commits a whole
-   * date at once, so there is no half-typed state to protect against, and a
-   * button would only be one more way to lose the edit by navigating away.
-   */
   const setBillTo = useMutation({
     mutationFn: (billTo: Parameters<typeof api.updateInvoice>[1]['billTo']) =>
       api.updateInvoice(invoiceId, { billTo }),
@@ -132,6 +184,11 @@ export function InvoiceDetailPage() {
     onError: failed,
   });
 
+  /*
+   * Saved on change, not behind a Save button: a date picker commits a whole
+   * date at once, so there is no half-typed state to protect against, and a
+   * button would only be one more way to lose the edit by navigating away.
+   */
   const setDates = useMutation({
     mutationFn: (body: { invoiceDate?: string; dueDate?: string }) =>
       api.updateInvoice(invoiceId, body),
@@ -264,46 +321,68 @@ export function InvoiceDetailPage() {
   }
 
   const line = inv.lines.find((l) => l.id === selected) ?? null;
+  const hasLines = inv.lines.length > 0;
   const subTotal = inv.baseTotal + inv.serviceTotal + inv.levyTotal;
   // Quoted prices that differ from the rate card: approving them is a
   // decision, so they are put in front of whoever approves.
   const changes = priceChangesOf(inv);
   const qs = inv.quoteSummary;
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   // A quoted job has a card price only if the card matched it; any other job
   // only if it was priced on a card at all.
   const cardPriceable = inv.lines.some((l) =>
     l.priceSource === 'QUOTE' ? l.cardGrandTotal !== null : l.rateCardId !== null,
   );
+  // The invoice's tax rate; a job may carry its own, which the totals use.
+  const taxDiffers = inv.lines.some((l) => Number(l.taxPct ?? inv.taxPct) !== Number(inv.taxPct));
+  // Most cards carry no levy, and a column of zeros is only noise.
+  const showLevy = inv.levyTotal !== 0;
+  const weightLb = Number(inv.totalWeightLb);
 
   return (
     /*
-     * Below xl the whole page scrolls: the stacked summary cards are taller than
-     * a phone or tablet screen, and an inner-scrolling lines pane under them
-     * would be squeezed to nothing. From xl up it is the fixed header + scrolling
-     * lines/price pane it always was.
+     * The page scrolls as one inside the console's <main>. From xl the job
+     * panel sits beside the list, sticks 16px below the nav, is as tall as the
+     * screen allows (58px nav + 16px above + 16px below) and scrolls inside
+     * itself. Below xl it stacks under the list at its natural height.
      */
-    <div className="flex h-full flex-col overflow-y-auto xl:overflow-visible">
+    <div className="mx-auto w-full max-w-[1720px] px-3 pb-6 pt-4 text-[13px] text-[#45455C] sm:px-6 sm:pt-5">
       {/* ------------------------------------------------------- header */}
-      <div className="flex flex-wrap items-center gap-3 px-3 pt-3 pb-2 sm:px-4 sm:pt-4">
-        <button
-          type="button"
-          onClick={() => navigate('/finance/invoices')}
-          className="-ml-2.5 flex size-9 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground sm:ml-0 sm:size-auto"
-          aria-label="Back to invoices"
-        >
-          <Icon name="chevronLeft" size={16} />
-        </button>
-        <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">
-          Invoice {inv.number}
-        </h1>
-        <span className={cn('rounded px-2 py-0.5 text-[11px] font-medium', STATUS_TONE[inv.status])}>
-          {inv.status === 'APPROVED' ? 'Approved & Locked' : inv.status === 'OPEN' ? 'Open' : 'Closed'}
-        </span>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <button
+            type="button"
+            onClick={() => navigate('/finance/invoices')}
+            aria-label="Back to invoices"
+            title="Back to invoices"
+            className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-transparent text-[#45455C] hover:border-border hover:bg-card"
+          >
+            <Icon name="chevronLeft" size={16} />
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-[24px] font-bold tracking-[-0.01em] text-foreground">
+                Invoice {inv.number}
+              </h1>
+              <Chip
+                tone={STATUS[inv.status].tone}
+                className="rounded-[7px] px-[9px] py-[3px] text-[12px]"
+              >
+                {STATUS[inv.status].label}
+              </Chip>
+            </div>
+            <p className="mt-[5px] text-muted-foreground">
+              <b className="font-semibold text-[#45455C]">
+                {inv.client.name} ({inv.client.code})
+              </b>
+              {` · ${plural(inv.lines.length, 'job', 'jobs')} · created ${momentLabel(inv.createdAt)}, ${businessClock(inv.createdAt)}`}
+              {inv.createdBy && ` by ${inv.createdBy.email}`}
+            </p>
+          </div>
+        </div>
 
-        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2">
           {!locked && (
-            <label className="flex min-h-9 items-center gap-2 text-[11px] text-muted-foreground sm:min-h-0">
+            <label className="mr-1 flex min-h-9 cursor-pointer items-center gap-2 text-[12.5px] sm:min-h-0">
               <Switch
                 checked={open}
                 disabled={setStatus.isPending}
@@ -317,8 +396,8 @@ export function InvoiceDetailPage() {
           )}
           <Button
             variant="utility"
-            size="sm"
-            leadingIcon={<Icon name="download" size={14} />}
+            size="md"
+            leadingIcon={<Icon name="download" size={15} />}
             disabled={print.isPending}
             onClick={() => print.mutate()}
           >
@@ -331,13 +410,13 @@ export function InvoiceDetailPage() {
           */}
           <Button
             variant="utility"
-            size="sm"
-            leadingIcon={<Icon name="mail" size={14} />}
-            disabled={!locked || inv.lines.length === 0}
+            size="md"
+            leadingIcon={<Icon name="mail" size={15} />}
+            disabled={!locked || !hasLines}
             title={
               !locked
                 ? 'Approve & lock the invoice first: customers only receive final numbers'
-                : inv.lines.length === 0
+                : !hasLines
                   ? 'There are no consignments on this invoice'
                   : undefined
             }
@@ -348,7 +427,7 @@ export function InvoiceDetailPage() {
           {locked ? (
             <Button
               variant="utility"
-              size="sm"
+              size="md"
               disabled={unapprove.isPending}
               onClick={() => unapprove.mutate()}
             >
@@ -357,9 +436,9 @@ export function InvoiceDetailPage() {
           ) : (
             <Button
               variant="primary"
-              size="sm"
-              leadingIcon={<Icon name="check" size={14} />}
-              disabled={approve.isPending || inv.lines.length === 0}
+              size="md"
+              leadingIcon={<Icon name="check" size={15} />}
+              disabled={approve.isPending || !hasLines}
               onClick={() => (changes.length > 0 ? setConfirmApprove(true) : approve.mutate())}
             >
               Approve &amp; lock
@@ -368,147 +447,212 @@ export function InvoiceDetailPage() {
         </div>
       </div>
 
-      {/* ------------------------------------------------- summary cards */}
-      <div className="grid grid-cols-1 gap-3 px-3 pb-3 sm:px-4 md:grid-cols-2 lg:grid-cols-3">
-        <Panel title="Invoice info">
-          <Fact label="Customer" value={`${inv.client.name} (${inv.client.code})`} />
-          <div className="flex items-start justify-between gap-2 text-[11px]">
-            <span className="shrink-0 text-muted-foreground">Bill to</span>
-            <span className="flex min-w-0 flex-col items-end text-right">
-              <span className="flex items-center gap-1.5">
-                {inv.billToOverride && (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                    Override
-                  </span>
-                )}
-                <span className="truncate font-medium">{inv.billTo.name}</span>
-              </span>
-              {[inv.billTo.line1, inv.billTo.line2, inv.billTo.cityLine]
-                .filter(Boolean)
-                .map((l) => (
-                  <span key={l} className="truncate text-muted-foreground">
-                    {l}
-                  </span>
-                ))}
-              {!locked && (
-                <button
-                  type="button"
-                  onClick={() => setBillToOpen(true)}
-                  className="mt-0.5 min-h-9 text-[10px] text-primary underline-offset-2 hover:underline sm:min-h-0"
-                >
-                  {inv.billToOverride ? 'Edit override' : 'Override'}
-                </button>
-              )}
+      {/* ------------------------------------------------- summary strip */}
+      <section
+        className={cn(
+          CARD,
+          'grid grid-cols-1 md:grid-cols-2 xl:[grid-template-columns:1.05fr_1.15fr_.85fr_1.25fr]',
+        )}
+      >
+        <div className={cn(SUM_COL, SUM_EDGE[0])}>
+          <Label>Bill to</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 break-words text-[15px] font-bold text-foreground">
+              {inv.billTo.name}
             </span>
+            {inv.billToOverride && <Chip tone="amber">Override</Chip>}
           </div>
-          <Fact label="Invoice number" value={inv.number} mono />
-          <DateFact
-            label="Invoice date"
-            value={day(inv.invoiceDate)}
-            editable={!locked}
-            busy={setDates.isPending}
-            onChange={(invoiceDate) => setDates.mutate({ invoiceDate })}
-          />
-          <DateFact
-            label="Due"
-            value={day(inv.dueDate)}
-            editable={!locked}
-            busy={setDates.isPending}
-            onChange={(dueDate) => setDates.mutate({ dueDate })}
-            /* The gap, spelled out. The due date is computed once at creation
-               from the customer's terms and then stands on its own, so the two
-               can drift apart — better to see by how much than to assume. */
-            hint={`${termDays(inv.invoiceDate, inv.dueDate)} days`}
-          />
-          <Fact label="Created by" value={inv.createdBy?.email ?? '—'} />
-          <Fact
-            label="Approved by"
-            value={
-              inv.approvedBy
-                ? `${inv.approvedBy.email} · ${momentDay(inv.approvedAt)}`
-                : 'Not approved'
-            }
-          />
-          <Fact
-            label="Last sent"
-            value={
-              inv.sends.length === 0
-                ? 'Not sent'
-                : `${inv.sends[0].to.join(', ')} · ${momentDay(inv.sends[0].sentAt)}${
-                    inv.sends.length > 1 ? ` (${inv.sends.length} sends)` : ''
-                  }`
-            }
-          />
-        </Panel>
+          <div className="mt-0.5">
+            {[inv.billTo.line1, inv.billTo.line2, inv.billTo.cityLine]
+              .filter(Boolean)
+              .map((l) => (
+                <div key={l} className="break-words">
+                  {l}
+                </div>
+              ))}
+          </div>
+          {!locked && (
+            <button
+              type="button"
+              onClick={() => setBillToOpen(true)}
+              className="mt-2 min-h-9 font-semibold text-primary underline-offset-2 hover:underline sm:min-h-0"
+            >
+              {inv.billToOverride ? 'Edit override' : 'Override bill-to'}
+            </button>
+          )}
+        </div>
 
-        <Panel title="Additional info">
-          <Fact label="Consignments" value={String(inv.consignmentCount)} mono />
-          <Fact label="Total items" value={String(inv.totalQty)} mono />
-          <Fact label="Total weight" value={`${inv.totalWeightLb} lb`} mono />
-          <Fact label="Currency" value={inv.currency} mono />
-          {/* The invoice's rate; a job may carry its own, which the totals use. */}
-          <Fact
-            label="Tax rate"
-            value={inv.taxPct === 0 ? 'Exempt' : `${inv.taxPct}%`}
-            note={
-              inv.lines.some((l) => Number(l.taxPct ?? inv.taxPct) !== Number(inv.taxPct))
-                ? 'some jobs differ'
-                : undefined
-            }
-            mono
-          />
-        </Panel>
+        <div className={cn(SUM_COL, SUM_EDGE[1])}>
+          <Label>Dates &amp; status</Label>
+          <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-[7px]">
+            <dt className={cn(DT, !locked && 'pt-[5px]')}>Invoice date</dt>
+            <dd className={DD}>
+              <DateField
+                label="Invoice date"
+                value={inv.invoiceDate}
+                editable={!locked}
+                busy={setDates.isPending}
+                onChange={(invoiceDate) => setDates.mutate({ invoiceDate })}
+              />
+            </dd>
+            <dt className={cn(DT, !locked && 'pt-[5px]')}>Due</dt>
+            <dd className={cn(DD, 'flex flex-wrap items-center gap-x-1.5')}>
+              <DateField
+                label="Due date"
+                value={inv.dueDate}
+                editable={!locked}
+                busy={setDates.isPending}
+                onChange={(dueDate) => setDates.mutate({ dueDate })}
+              />
+              {/* The gap, spelled out. The due date is computed once at creation
+                  from the customer's terms and then stands on its own, so the two
+                  can drift apart — better to see by how much than to assume. */}
+              <span className="font-normal text-muted-foreground">
+                {plural(termDays(inv.invoiceDate, inv.dueDate), 'day', 'days')}
+              </span>
+            </dd>
+            <dt className={DT}>Approved</dt>
+            <dd className={DD}>
+              {inv.approvedBy
+                ? `${inv.approvedBy.email}${inv.approvedAt ? ` · ${momentLabel(inv.approvedAt)}` : ''}`
+                : 'Not yet'}
+            </dd>
+            <dt className={DT}>Last sent</dt>
+            <dd className={DD}>
+              {inv.sends.length === 0 ? (
+                <>
+                  Never
+                  {!inv.billTo.email && (
+                    <span className="font-normal text-muted-foreground">
+                      {' · no customer email'}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  {`${inv.sends[0].to.join(', ')} · ${momentLabel(inv.sends[0].sentAt)}`}
+                  {inv.sends.length > 1 && (
+                    <span className="font-normal text-muted-foreground">
+                      {` (${inv.sends.length} sends)`}
+                    </span>
+                  )}
+                </>
+              )}
+            </dd>
+          </dl>
+        </div>
 
-        <Panel title="Price summary">
-          <Fact label="Base total" value={money(inv.baseTotal)} mono />
-          <Fact label="Additional services" value={money(inv.serviceTotal)} mono />
+        <div className={cn(SUM_COL, SUM_EDGE[2])}>
+          <Label>Contents</Label>
+          <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-[7px]">
+            <dt className={DT}>Jobs</dt>
+            <dd className={DD}>{inv.consignmentCount}</dd>
+            <dt className={DT}>Items</dt>
+            <dd className={DD}>{plural(inv.totalQty, 'piece', 'pieces')}</dd>
+            <dt className={DT}>Weight</dt>
+            <dd className={DD}>
+              {weightLb > 0 ? (
+                `${Number(weightLb.toFixed(2))} lb`
+              ) : (
+                <>
+                  — <span className="font-normal text-muted-foreground">not recorded</span>
+                </>
+              )}
+            </dd>
+            <dt className={DT}>Currency</dt>
+            <dd className={DD}>{inv.currency}</dd>
+            <dt className={DT}>Tax rate</dt>
+            <dd className={DD}>
+              {inv.taxPct === 0 ? 'Exempt' : `${inv.taxPct}%`}
+              {taxDiffers && (
+                <span className="font-normal text-muted-foreground"> · some jobs differ</span>
+              )}
+            </dd>
+          </dl>
+        </div>
+
+        <div className={cn(SUM_COL, SUM_EDGE[3])}>
+          <Label>Price summary</Label>
+          <SumRow label="Base" value={inv.baseTotal} />
+          <SumRow label="Additional services" value={inv.serviceTotal} />
           {/* One row per levy rate, because jobs priced on different cards
               carry different percentages and the rate is what gets queried. */}
           {inv.levyBreakdown.length === 0 ? (
-            <Fact label="Levy" value={money(0)} mono />
+            <SumRow label="Levy" value={0} />
           ) : (
-            inv.levyBreakdown.map((l) => (
-              <Fact key={l.pct} label={l.label} value={money(l.amount)} mono />
-            ))
+            inv.levyBreakdown.map((l) => <SumRow key={l.pct} label={l.label} value={l.amount} />)
           )}
-          <Fact label="Sub total" value={money(subTotal)} mono />
-          <Fact label="Tax" value={money(inv.taxTotal)} mono />
-          <div className="mt-1 flex items-baseline justify-between border-t pt-1.5">
-            <span className="text-[12px] font-semibold text-foreground">Grand total</span>
-            <span className="font-mono text-[14px] font-bold text-foreground">
-              {money(inv.grandTotal)}
+          <SumRow label="Subtotal" value={subTotal} />
+          <SumRow label={taxDiffers ? 'Tax' : `Tax ${inv.taxPct}%`} value={inv.taxTotal} />
+          <div className="mt-2 flex items-end justify-between gap-3 border-t border-dashed border-input pt-2.5">
+            <span className="text-[14px] font-bold text-foreground">Grand total</span>
+            <span className="whitespace-nowrap">
+              <span
+                className={cn(
+                  NUM,
+                  'text-[28px] font-semibold leading-none tracking-[-0.02em] text-foreground',
+                )}
+              >
+                {money(inv.grandTotal)}
+              </span>
+              <span className="ml-[5px] text-[12px] font-semibold text-muted-foreground">
+                {inv.currency}
+              </span>
             </span>
           </div>
-        </Panel>
-      </div>
-
-      {/* ----------------------------------------- consignments + prices */}
-      <div className="flex flex-1 flex-col gap-4 px-3 pb-3 sm:px-4 sm:pb-4 xl:min-h-0 xl:flex-row xl:overflow-auto">
-        <div className="min-w-0 xl:flex-1">
-          {qs.quotedJobs > 0 && (
-            <p className="mb-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
-              {`${plural(qs.quotedJobs, 'job', 'jobs')} priced from quotes · ${plural(qs.changedPrices, 'price', 'prices')} changed from rate card · ${signedMoney(qs.deltaVsCard)} vs card`}
-              {qs.jobsWithoutCardPrice > 0 && ` · ${qs.jobsWithoutCardPrice} with no rate card price`}
-              {qs.mismatchedQuotes > 0 &&
-                ` · ${plural(qs.mismatchedQuotes, 'quote', 'quotes')} didn't match their order`}
-            </p>
+          {qs.quotedJobs - qs.jobsWithoutCardPrice > 0 && (
+            <div className="mt-1.5 text-right text-[12px] text-muted-foreground">
+              {cents(qs.deltaVsCard) === 0 ? (
+                'Same as the rate card'
+              ) : (
+                <Chip tone={diffTone(qs.deltaVsCard)}>
+                  {signedMoney(qs.deltaVsCard)} vs rate card
+                </Chip>
+              )}
+            </div>
           )}
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-              Consignment details ({inv.lines.length})
-            </span>
-            <div className="flex items-center gap-2">
-              {isAdmin && !locked && inv.lines.length > 0 && (
+        </div>
+      </section>
+
+      {/* The money difference is in the summary above; this says where it came from. */}
+      {qs.quotedJobs > 0 && (
+        <p className="mt-3.5 flex items-center gap-[9px] rounded-[11px] border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-[9px] text-[#0C4A6E]">
+          <Icon name="receipt" size={15} className="shrink-0" />
+          <span>
+            <b className="font-bold">{plural(qs.quotedJobs, 'job', 'jobs')}</b> priced from a quote
+            {' · '}
+            <b className="font-bold">{plural(qs.changedPrices, 'price', 'prices')}</b>{' '}
+            {qs.changedPrices === 1 ? 'differs' : 'differ'} from the rate card
+            {qs.jobsWithoutCardPrice > 0 && ` · ${qs.jobsWithoutCardPrice} with no rate card price`}
+            {qs.mismatchedQuotes > 0 &&
+              ` · ${plural(qs.mismatchedQuotes, 'quote', 'quotes')} didn't match their order`}
+          </span>
+        </p>
+      )}
+
+      {/* ----------------------------------------------- jobs + job panel */}
+      <div
+        className={cn(
+          'mt-3.5 grid grid-cols-1 items-start gap-4',
+          hasLines && 'xl:grid-cols-[minmax(0,1fr)_clamp(540px,42%,660px)]',
+        )}
+      >
+        <section className={cn(CARD, 'min-w-0 overflow-hidden')}>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-4 py-3">
+            <h2 className="flex items-center gap-2 text-[15px] font-bold text-foreground">
+              Jobs on this invoice <CountChip>{inv.lines.length}</CountChip>
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && !locked && hasLines && (
                 <Button
                   variant="utility"
                   size="sm"
+                  leadingIcon={<Icon name="refresh" size={14} />}
                   disabled={busy || !cardPriceable}
-                  title={
-                    cardPriceable ? undefined : 'No job on this invoice has a rate card price'
-                  }
+                  title={cardPriceable ? undefined : 'No job on this invoice has a rate card price'}
                   onClick={() => setConfirmCard(true)}
                 >
-                  Use rate card price
+                  Use card price for all jobs <AdminTag />
                 </Button>
               )}
               {open && (
@@ -524,94 +668,77 @@ export function InvoiceDetailPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border bg-card">
-            <div
-              className={cn(
-                GRID,
-                'border-b bg-muted px-3 py-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
-              )}
-            >
-              <span>Consignment</span>
-              <span>Delivered</span>
-              <span>Receiver</span>
-              <span className="text-right">Qty</span>
-              <span className="text-right">Base</span>
-              <span className="text-right">Levy</span>
-              <span className="text-right">Tax</span>
-              <span className="text-right">Total</span>
+          {hasLines ? (
+            <div className="overflow-x-auto">
+              <table className="w-full border-separate border-spacing-0">
+                <thead>
+                  <tr>
+                    <th className={cn(TH, 'pl-4')}>Consignment</th>
+                    <th className={TH}>Delivered</th>
+                    <th className={TH}>Receiver</th>
+                    <th className={TH}>Level</th>
+                    <th className={cn(TH, 'text-right')}>Qty</th>
+                    <th className={cn(TH, WIDE, 'text-right')}>Base</th>
+                    <th className={cn(TH, WIDE, 'text-right')}>Services</th>
+                    {showLevy && <th className={cn(TH, WIDE, 'text-right')}>Levy</th>}
+                    <th className={cn(TH, WIDE, 'text-right')}>Tax</th>
+                    <th className={cn(TH, PIN, 'pr-4 text-right')}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {inv.lines.map((l) => (
+                    <JobRow
+                      key={l.id}
+                      line={l}
+                      showLevy={showLevy}
+                      selected={l.id === selected}
+                      onSelect={() => setSelected(l.id)}
+                    />
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={4} className={cn(TF, 'pl-4')}>
+                      Total
+                    </td>
+                    <td className={cn(TF, RIGHT)}>{inv.totalQty}</td>
+                    <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.baseTotal)}</td>
+                    <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.serviceTotal)}</td>
+                    {showLevy && <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.levyTotal)}</td>}
+                    <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.taxTotal)}</td>
+                    <td className={cn(TF, RIGHT, PIN, 'pr-4')}>{fig(inv.grandTotal)}</td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
+          ) : (
+            <p className="px-4 py-6 text-[12.5px] text-muted-foreground">
+              No jobs on this invoice.
+              {open ? ' Press Add jobs.' : ' Re-open it to add some.'}
+            </p>
+          )}
 
-            {inv.lines.length === 0 ? (
-              <p className="px-3 py-6 text-[12px] text-muted-foreground">
-                No jobs on this invoice.
-                {open ? ' Press Add jobs.' : ' Re-open it to add some.'}
-              </p>
-            ) : (
-              inv.lines.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => setSelected(l.id)}
-                  className={cn(
-                    GRID,
-                    'w-full border-b border-l-2 px-3 py-2.5 text-left text-[11px] last:border-b-0 hover:bg-accent sm:py-2',
-                    l.id === selected ? 'border-l-primary bg-accent' : 'border-l-transparent',
-                  )}
-                >
-                  <span className="truncate font-mono font-medium text-foreground">
-                    {l.consignment.orderNo}
-                  </span>
-                  <span className="font-mono text-muted-foreground">
-                    {momentDay(l.consignment.deliveredAt)}
-                  </span>
-                  <span className="min-w-0 truncate">
-                    {l.consignment.receiver.name}
-                    <span className="ml-1 text-muted-foreground">
-                      {l.consignment.receiver.city}
-                    </span>
-                    {l.edited && <span className="ml-1 text-amber-600">· edited</span>}
-                    {l.priceSource === 'QUOTE' && (
-                      <span className="ml-1 text-sky-700">· quoted</span>
-                    )}
-                    {l.priceSource === 'QUOTE' &&
-                      l.cardGrandTotal !== null &&
-                      Math.round((l.grandTotal - l.cardGrandTotal) * 100) !== 0 && (
-                        <span
-                          className="ml-1 rounded bg-sky-100 px-1 py-px font-mono text-[10px] text-sky-800"
-                          title="This job's total against what the rate card would charge"
-                        >
-                          {signedMoney(l.grandTotal - l.cardGrandTotal)} vs card
-                        </span>
-                      )}
-                    {l.quoteNote && <span className="ml-1 text-amber-600">· quote mismatch</span>}
-                  </span>
-                  <span className="text-right font-mono">{l.consignment.qty}</span>
-                  <span className="text-right font-mono">{money(l.baseAmount)}</span>
-                  <span className="text-right font-mono">{money(l.levyAmount)}</span>
-                  <span className="text-right font-mono">{money(l.taxAmount)}</span>
-                  <span className="text-right font-mono font-semibold">{money(l.grandTotal)}</span>
-                </button>
-              ))
+          {(open || hasLines) && (
+            <p className="flex items-center gap-2 px-4 py-3.5 text-[12.5px] text-muted-foreground">
+              <Icon name="note" size={15} className="shrink-0" />
+              <span>
+                {open && `Only delivered jobs for ${inv.client.name} can be added. `}
+                {hasLines && 'Click a row to see its prices and details.'}
+              </span>
+            </p>
+          )}
+        </section>
+
+        {/* Behind hasLines rather than line, so the layout does not jump on the
+            first render before the auto-select effect has picked a row. */}
+        {hasLines && (
+          <aside
+            className={cn(
+              CARD,
+              'flex flex-col overflow-hidden xl:sticky xl:top-4 xl:max-h-[calc(100vh-90px)] xl:min-h-[440px]',
             )}
-
-            {inv.lines.length > 0 && (
-              <div className={cn(GRID, 'border-t bg-muted/60 px-3 py-2 text-[11px] font-semibold')}>
-                <span />
-                <span />
-                <span />
-                <span className="text-right font-mono">{inv.totalQty}</span>
-                <span className="text-right font-mono">{money(inv.baseTotal)}</span>
-                <span className="text-right font-mono">{money(inv.levyTotal)}</span>
-                <span className="text-right font-mono">{money(inv.taxTotal)}</span>
-                <span className="text-right font-mono">{money(inv.grandTotal)}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <aside className="w-full shrink-0 xl:w-[384px]">
-          <div className="flex flex-col rounded-xl border bg-card p-3 shadow-[var(--elevation-1)] xl:sticky xl:top-0 xl:min-h-[440px]">
-            {line ? (
+          >
+            {line && (
               <InvoicePricePanel
                 invoiceId={inv.id}
                 line={line}
@@ -626,18 +753,9 @@ export function InvoiceDetailPage() {
                 }
                 onPickQuote={(quoteId) => pickQuote.mutate({ lineId: line.id, quoteId })}
               />
-            ) : (
-              <p className="text-[12px] text-muted-foreground">
-                Pick a consignment to see how its price was worked out.
-              </p>
             )}
-            {locked && (
-              <p className="mt-3 border-t pt-2 text-[11px] text-muted-foreground">
-                Approved and locked — un-approve to change anything.
-              </p>
-            )}
-          </div>
-        </aside>
+          </aside>
+        )}
       </div>
 
       <AddJobsModal
@@ -881,7 +999,6 @@ function SendInvoiceModal({
 
 /* ----------------------------------------------------------- fragments */
 
-/** "Priced 4 jobs from the rate card · 2 skipped: A (why); B (why)", the first three named. */
 /*
  * What a picked quote version actually did, read from the job as it came back:
  * a version that does not fit the order (another customer or service level) is
@@ -896,6 +1013,7 @@ function pickQuoteNote(r: InvoiceDetailDto, lineId: string, quoteId: string | nu
   return 'Priced from the rate card';
 }
 
+/** "Priced 4 jobs from the rate card · 2 skipped: A (why); B (why)", the first three named. */
 function cardPricesNote(r: UseCardPricesDto): string {
   const priced = `Priced ${r.priced} job${r.priced === 1 ? '' : 's'} from the rate card`;
   if (r.skipped.length === 0) return priced;
@@ -907,83 +1025,162 @@ function cardPricesNote(r: UseCardPricesDto): string {
   return `${priced} · ${r.skipped.length} skipped: ${named}${more > 0 ? ` +${more} more` : ''}`;
 }
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border bg-card">
-      <div className="border-b bg-muted px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-        {title}
-      </div>
-      <div className="flex flex-col gap-1 p-3">{children}</div>
-    </div>
-  );
-}
-
 /** Whole days between the two, which is what a payment term is quoted in. */
 function termDays(from: string, to: string): number {
   const ms = new Date(to).getTime() - new Date(from).getTime();
   return Math.round(ms / 86_400_000);
 }
 
-function DateFact({
+/** An invoice or due date: a picker while the invoice is editable, plain text once locked. */
+function DateField({
   label,
   value,
   editable,
   busy,
   onChange,
-  hint,
 }: {
   label: string;
   value: string;
   editable: boolean;
   busy: boolean;
   onChange: (next: string) => void;
-  hint?: string;
 }) {
-  if (!editable) {
-    return <Fact label={label} value={hint ? `${value} · ${hint}` : value} mono />;
-  }
+  if (!editable) return <span>{calendarLabel(value)}</span>;
   return (
-    <div className="flex items-center justify-between gap-2 text-[11px]">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-1.5">
-        {hint && <span className="font-mono text-[10px] text-muted-foreground">{hint}</span>}
-        <Input
-          type="date"
-          value={value}
-          disabled={busy}
-          onChange={(e) => {
-            // An empty or half-cleared picker is not a date. Ignore it rather
-            // than sending something the server has to reject.
-            if (e.target.value) onChange(e.target.value);
-          }}
-          style={{ width: 140 }}
-          inputStyle={{ height: 26, fontSize: 11 }}
-        />
-      </span>
+    <Input
+      type="date"
+      aria-label={label}
+      value={day(value)}
+      disabled={busy}
+      onChange={(e) => {
+        // An empty or half-cleared picker is not a date. Ignore it rather
+        // than sending something the server has to reject.
+        if (e.target.value) onChange(e.target.value);
+      }}
+      style={{ width: 150 }}
+      inputStyle={{ height: 30, fontSize: 13 }}
+    />
+  );
+}
+
+/** One line of the summary strip's money column. */
+function SumRow({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-0.5">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={cn(NUM, 'text-foreground')}>{money(value)}</span>
     </div>
   );
 }
 
-function Fact({
-  label,
-  value,
-  mono,
-  note,
+/*
+ * One job in the list. The row is the control: a click, Enter or Space selects
+ * it for the panel. Every cell carries the row's tint rather than the row
+ * itself, because the pinned total cell needs a background of its own and a
+ * row-level tint would stop at it.
+ */
+function JobRow({
+  line: l,
+  showLevy,
+  selected,
+  onSelect,
 }: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  /** A muted qualifier after the value. */
-  note?: string;
+  line: InvoiceLineDto;
+  showLevy: boolean;
+  selected: boolean;
+  onSelect: () => void;
 }) {
+  const c = l.consignment;
+  const tint = selected ? 'bg-[#F5F4FE]' : 'group-hover:bg-[#F8F8FC]';
+  // A quoted job's total against what the card would charge; null when the
+  // job is not quoted or the card has no price for it.
+  const vsCard =
+    l.priceSource === 'QUOTE' && l.cardGrandTotal !== null ? l.grandTotal - l.cardGrandTotal : null;
+  const flagged = l.priceSource === 'QUOTE' || l.edited || Boolean(l.quoteNote);
+
   return (
-    <div className="flex items-baseline justify-between gap-3 text-[11px]">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className={cn('min-w-0 truncate text-right text-foreground', mono && 'font-mono')}>
-        {value}
-        {note && <span className="font-sans text-muted-foreground">{` · ${note}`}</span>}
-      </span>
-    </div>
+    <tr
+      tabIndex={0}
+      aria-selected={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); // Space would otherwise scroll the page.
+        onSelect();
+      }}
+      className="group cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+    >
+      <td
+        className={cn(
+          TD,
+          'pl-4',
+          tint,
+          selected && 'shadow-[inset_3px_0_0_var(--color-primary)]',
+        )}
+      >
+        <div className="font-mono font-semibold text-foreground">{c.orderNo}</div>
+        {flagged && (
+          <div className="mt-[5px] flex gap-[5px]">
+            {l.priceSource === 'QUOTE' && <Chip tone="sky">Quote</Chip>}
+            {vsCard !== null && (
+              <Chip
+                tone={diffTone(vsCard)}
+                title="This job's total against what the rate card would charge"
+              >
+                {cents(vsCard) === 0 ? 'same as card' : `${signedMoney(vsCard)} vs card`}
+              </Chip>
+            )}
+            {l.edited && <Chip tone="amber">Edited</Chip>}
+            {l.quoteNote && (
+              <Chip tone="amber" title={l.quoteNote}>
+                Quote mismatch
+              </Chip>
+            )}
+          </div>
+        )}
+      </td>
+      <td className={cn(TD, tint)}>
+        {c.deliveredAt ? (
+          <>
+            <div>{monthDay(c.deliveredAt)}</div>
+            <div className="mt-0.5 text-[12px] text-muted-foreground">
+              {businessClock(c.deliveredAt)}
+            </div>
+          </>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </td>
+      <td className={cn(TD, tint)}>
+        <div className="max-w-[200px] truncate font-semibold" title={c.receiver.name}>
+          {c.receiver.name}
+        </div>
+        <div className="mt-0.5 text-[12px] text-muted-foreground">{c.receiver.city}</div>
+      </td>
+      <td className={cn(TD, tint)}>
+        {c.serviceLevel ? (
+          <Chip tone="level">{c.serviceLevel.name}</Chip>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </td>
+      <td className={cn(TD, RIGHT, tint)}>{c.qty}</td>
+      <td className={cn(TD, RIGHT, WIDE, tint)}>{fig(l.baseAmount)}</td>
+      <td className={cn(TD, RIGHT, WIDE, tint)}>{fig(l.serviceAmount)}</td>
+      {showLevy && <td className={cn(TD, RIGHT, WIDE, tint)}>{fig(l.levyAmount)}</td>}
+      <td className={cn(TD, RIGHT, WIDE, tint)}>{fig(l.taxAmount)}</td>
+      <td
+        className={cn(
+          TD,
+          RIGHT,
+          PIN,
+          'pr-4 font-bold',
+          selected ? 'bg-[#F5F4FE]' : 'bg-card group-hover:bg-[#F8F8FC]',
+        )}
+      >
+        {fig(l.grandTotal)}
+      </td>
+    </tr>
   );
 }
 

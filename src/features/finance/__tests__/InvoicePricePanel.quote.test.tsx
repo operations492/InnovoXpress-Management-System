@@ -6,9 +6,14 @@ import { api, type InvoiceLineDto, type InvoicePriceLineDto, type PriceLogDto } 
 import { InvoicePricePanel, type InvoicePricePanelProps } from '../components/InvoicePricePanel';
 
 /*
- * A quoted job in the invoice's price pane: the three price columns, the
- * reasons, the admin-only switch between the rate card and the quote, the
- * admin-only choice of quote version, and the levy and tax rates.
+ * One job in the invoice's right-hand pane: the heading with Reprice / Remove
+ * and the quote picker, then three tabs — Price, Job details and (for a job a
+ * quote is or was involved in) Price history.
+ *
+ * The Price tab is one table: rate card, quoted and charged side by side on a
+ * quoted job, with the admin-only Card / Quote switch per row; every typed
+ * change is a draft until the one save bar's "Save changes", and levy and tax
+ * are only ever sent as rates.
  *
  * The role comes from the auth context, so the context is stood in for here
  * and flipped per test.
@@ -73,6 +78,7 @@ function line(over: Partial<InvoiceLineDto> = {}): InvoiceLineDto {
       qty: 1,
       weightLb: 10,
       items: [],
+      serviceLevel: null,
     },
     rateCardId: 'card-1',
     levyPct: 5,
@@ -120,6 +126,7 @@ const UNQUOTED = line({
 
 type OrderQuotes = Awaited<ReturnType<typeof api.getOrderQuotes>>;
 type QuoteVersion = OrderQuotes['versions'][number];
+type ConsignmentDetail = Awaited<ReturnType<typeof api.getConsignment>>;
 
 /** Only what the version picker reads; the rest of the summary is not its business. */
 function quotesOf(
@@ -132,6 +139,8 @@ function renderPanel(props: Partial<InvoicePricePanelProps> = {}) {
   const onSwitchSource = vi.fn();
   const onSave = vi.fn();
   const onPickQuote = vi.fn();
+  const onReprice = vi.fn();
+  const onRemove = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={qc}>
@@ -142,26 +151,33 @@ function renderPanel(props: Partial<InvoicePricePanelProps> = {}) {
         busy={false}
         canRemove
         onSave={onSave}
-        onReprice={vi.fn()}
-        onRemove={vi.fn()}
+        onReprice={onReprice}
+        onRemove={onRemove}
         onSwitchSource={onSwitchSource}
         onPickQuote={onPickQuote}
         {...props}
       />
     </QueryClientProvider>,
   );
-  const rowOf = (key: string) => {
-    const el = view.container.querySelector<HTMLElement>(`[data-price-key="${key}"]`);
-    if (!el) throw new Error(`no price row ${key}`);
-    return el;
-  };
-  const groupOf = (id: string) => {
-    const el = view.container.querySelector<HTMLElement>(`[data-group="${id}"]`);
-    if (!el) throw new Error(`no group ${id}`);
-    return el;
-  };
-  return { onSwitchSource, onSave, onPickQuote, rowOf, groupOf, ...view };
+  return { onSwitchSource, onSave, onPickQuote, onReprice, onRemove, ...view };
 }
+
+/** The table row a price line is drawn on, found by the name in its Item cell. */
+function rowOf(name: string): HTMLElement {
+  const tr = screen.getByText(name).closest('tr');
+  if (!tr) throw new Error(`no price row ${name}`);
+  return tr;
+}
+
+/** The full-width row under a price line carrying its working and the quote's reason. */
+function detailOf(name: string): HTMLElement {
+  const tr = rowOf(name).nextElementSibling;
+  if (!(tr instanceof HTMLElement)) throw new Error(`no detail row under ${name}`);
+  return tr;
+}
+
+const saveButton = () => screen.queryByRole('button', { name: 'Save changes' });
+const discardButton = () => screen.queryByRole('button', { name: 'Discard' });
 
 let quotesSpy: MockInstance<typeof api.getOrderQuotes>;
 
@@ -176,67 +192,112 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('InvoicePricePanel — the frame', () => {
+  it('opens on the Price tab, and offers Reprice and Remove beside the order number', () => {
+    const { onReprice, onRemove } = renderPanel();
+
+    expect(screen.getByText('DRZ-20261201-0001')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Price$/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /Job details/ })).toHaveAttribute('aria-selected', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: /Reprice/ }));
+    expect(onReprice).toHaveBeenCalledTimes(1);
+
+    const remove = screen.getByTitle('Remove from invoice');
+    expect(remove).toHaveTextContent('Remove');
+    fireEvent.click(remove);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Remove visible but refused, with its reason, when jobs may not leave the invoice', () => {
+    renderPanel({ canRemove: false });
+    expect(screen.getByTitle('Re-open the invoice to remove jobs')).toBeDisabled();
+  });
+});
+
 describe('InvoicePricePanel — a job priced from a quote', () => {
   it('shows rate card, quoted and charged side by side, with the quote and its reasons', () => {
-    const { rowOf } = renderPanel();
+    renderPanel();
 
     expect(screen.getByText('Rate card')).toBeInTheDocument();
     expect(screen.getByText('Quoted')).toBeInTheDocument();
     expect(screen.getByText('Charged')).toBeInTheDocument();
+    expect(screen.getByText('Price from')).toBeInTheDocument();
     expect(screen.getByText('Priced from quote Q-000123 v2 · Sara Khan')).toBeInTheDocument();
 
-    const base = rowOf('base');
-    expect(within(base).getByText('$95.00')).toBeInTheDocument();
-    expect(within(base).getAllByText('$80.00')).toHaveLength(2);
-    expect(within(base).getByText('quote')).toBeInTheDocument();
-    expect(within(base).getByText('Regular customer — Sara Khan')).toBeInTheDocument();
+    const base = rowOf('Base');
+    expect(within(base).getByText('95.00')).toBeInTheDocument();
+    expect(within(base).getByText('80.00')).toBeInTheDocument();
+    expect(within(base).getByLabelText('Base')).toHaveValue('80.00');
+    // Charged from the quote: the Quote half of the switch is the one held down.
+    expect(within(base).getByRole('button', { name: 'Use quoted price' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(base).getByRole('button', { name: 'Use card price' })).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      within(detailOf('Base')).getByText('Quote reason: “Regular customer” — Sara Khan'),
+    ).toBeInTheDocument();
 
-    // A missing card price reads as a dash, not $0.00.
-    expect(within(rowOf('levy')).getByText('—')).toBeInTheDocument();
+    // A missing card price reads as a dash, not 0.00.
+    expect(within(rowOf('Levy')).getByText('—')).toBeInTheDocument();
     // The hand-edited row keeps its reason on the wire, but it no longer explains the charge.
-    expect(within(rowOf('svc-tail')).getByText('by hand')).toBeInTheDocument();
+    expect(within(rowOf('Tailgate')).getByText('Set by hand')).toBeInTheDocument();
     expect(screen.queryByText(/Kept from the quote/)).not.toBeInTheDocument();
+
+    // The totals of all three sides.
+    expect(screen.getByText('189.50')).toBeInTheDocument();
+    expect(screen.getByText('181.47')).toBeInTheDocument();
+    expect(screen.getByText('$192.81')).toBeInTheDocument();
   });
 
   it('Use card price charges that row from the rate card', () => {
-    const { rowOf, onSwitchSource } = renderPanel();
-    const distance = rowOf('distance');
+    const { onSwitchSource } = renderPanel();
+    const distance = rowOf('Distance');
 
-    expect(within(distance).queryByRole('button', { name: 'Use quoted price' })).toBeNull();
+    // The side already charged is held down, and pressing it again does nothing.
+    const quote = within(distance).getByRole('button', { name: 'Use quoted price' });
+    expect(quote).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(quote);
+    expect(onSwitchSource).not.toHaveBeenCalled();
+
     fireEvent.click(within(distance).getByRole('button', { name: 'Use card price' }));
+    expect(onSwitchSource).toHaveBeenCalledTimes(1);
     expect(onSwitchSource).toHaveBeenCalledWith('distance', 'CARD');
   });
 
   it('cannot use a card price that does not exist', () => {
-    const { rowOf } = renderPanel();
-    const levy = rowOf('levy');
+    renderPanel();
+    const card = within(rowOf('Levy')).getByRole('button', { name: 'Use card price' });
 
-    expect(within(levy).getByRole('button', { name: 'Use card price' })).toBeDisabled();
-    expect(within(levy).getByText('No rate card price')).toBeInTheDocument();
+    expect(card).toBeDisabled();
+    expect(card).toHaveAttribute('title', 'No rate card price');
   });
 
   it('offers the switch on the levy (whose amount cannot be typed over) and the After Hour row', () => {
-    const { rowOf } = renderPanel();
+    renderPanel();
 
-    expect(within(rowOf('levy')).getByRole('button', { name: 'Use card price' })).toBeInTheDocument();
-    const ah = rowOf('svc-ah');
-    expect(within(ah).getByRole('button', { name: 'Use card price' })).toBeEnabled();
+    expect(within(rowOf('Levy')).getByRole('button', { name: 'Use card price' })).toBeInTheDocument();
+    expect(within(rowOf('Levy')).queryByRole('textbox', { name: 'Levy' })).toBeNull();
+    expect(within(rowOf('After Hour')).getByRole('button', { name: 'Use card price' })).toBeEnabled();
     // Tax is worked out from the rows above: never switched.
-    expect(within(rowOf('tax')).queryByRole('button')).toBeNull();
+    expect(within(rowOf('Tax')).queryByRole('button')).toBeNull();
   });
 
   it('a row typed over by hand offers both prices back', () => {
-    const { rowOf, onSwitchSource } = renderPanel();
-    const tail = rowOf('svc-tail');
+    const { onSwitchSource } = renderPanel();
+    const tail = rowOf('Tailgate');
+    const card = within(tail).getByRole('button', { name: 'Use card price' });
+    const quote = within(tail).getByRole('button', { name: 'Use quoted price' });
 
-    fireEvent.click(within(tail).getByRole('button', { name: 'Use quoted price' }));
+    expect(card).toHaveAttribute('aria-pressed', 'false');
+    expect(quote).toHaveAttribute('aria-pressed', 'false');
+    expect(card).toBeEnabled();
+
+    fireEvent.click(quote);
     expect(onSwitchSource).toHaveBeenCalledWith('svc-tail', 'QUOTE');
-    expect(within(tail).getByRole('button', { name: 'Use card price' })).toBeEnabled();
   });
 
   it('says where the After Hour charge came from instead of "added by the system"', () => {
     renderPanel();
-    expect(screen.getByText('quoted price')).toBeInTheDocument();
+    expect(within(detailOf('After Hour')).getByText('quoted price')).toBeInTheDocument();
     expect(screen.queryByText('added by the system')).not.toBeInTheDocument();
   });
 
@@ -245,13 +306,17 @@ describe('InvoicePricePanel — a job priced from a quote', () => {
     renderPanel();
 
     expect(screen.getByText('Rate card')).toBeInTheDocument();
-    expect(screen.getByText('Regular customer — Sara Khan')).toBeInTheDocument();
+    expect(screen.getByText('Quote reason: “Regular customer” — Sara Khan')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use card price' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Use quoted price' })).toBeNull();
+    // Where each charge comes from is still said, in words.
+    expect(within(rowOf('Base')).getByText('Quote')).toBeInTheDocument();
+    expect(within(rowOf('Tailgate')).getByText('Set by hand')).toBeInTheDocument();
   });
 
   it('offers no switch once the invoice is approved', () => {
     renderPanel({ editable: false });
+    expect(screen.getByText('Approved and locked — un-approve to change anything.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use card price' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Use quoted price' })).toBeNull();
   });
@@ -269,9 +334,10 @@ describe('InvoicePricePanel — a job priced from a quote', () => {
     ).toBeInTheDocument();
     // Still a card-priced job: the plain table.
     expect(screen.queryByText('Rate card')).toBeNull();
+    expect(screen.queryByText('Quoted')).toBeNull();
   });
 
-  it('loads the price history only when asked', async () => {
+  it('loads the price history only when its tab is opened', async () => {
     const log: PriceLogDto[] = [
       {
         id: 'log-1',
@@ -297,28 +363,39 @@ describe('InvoicePricePanel — a job priced from a quote', () => {
       },
     ];
     const spy = vi.spyOn(api, 'invoiceLinePriceLog').mockResolvedValue(log);
+    vi.spyOn(api, 'getConsignment').mockReturnValue(new Promise<ConsignmentDetail>(() => {}));
+    vi.spyOn(api, 'getPod').mockReturnValue(new Promise<{ proof: [] }>(() => {}));
     renderPanel();
 
-    expect(spy).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show price history' }));
-    expect(
-      await screen.findByText('INV-0001 · DRZ-20261201-0001 · Distance: Quoted $12.50 → Rate card $10.00'),
-    ).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledTimes(0);
+    // Reading the job is not auditing it.
+    fireEvent.click(screen.getByRole('tab', { name: /Job details/ }));
+    expect(spy).toHaveBeenCalledTimes(0);
+
+    const tab = screen.getByRole('tab', { name: /Price history/ });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('Quoted $12.50 → Rate card $10.00')).toBeInTheDocument();
     expect(spy).toHaveBeenCalledWith('inv-1', 'line-1');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Hide price history' })).toBeInTheDocument());
+    expect(screen.getByText('$190.10')).toBeInTheDocument();
+    // The tab counts what it holds once loaded.
+    await waitFor(() => expect(within(tab).getByText('1')).toBeInTheDocument());
   });
 });
 
 describe('InvoicePricePanel — a job priced from the rate card', () => {
-  it('renders as before: no quote columns, no switches, no price history', () => {
+  it('renders the plain table: no quote columns, no switches, no price history', () => {
     renderPanel({ line: UNQUOTED });
 
-    expect(screen.getByText('Price type')).toBeInTheDocument();
+    expect(screen.getByText('Charged')).toBeInTheDocument();
     expect(screen.queryByText('Rate card')).toBeNull();
     expect(screen.queryByText('Quoted')).toBeNull();
+    expect(screen.queryByText('Price from')).toBeNull();
     expect(screen.queryByText(/Priced from quote/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Use card price' })).toBeNull();
-    expect(screen.queryByText('Price history')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use quoted price' })).toBeNull();
+    expect(screen.getByRole('tab', { name: /Job details/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Price history/ })).toBeNull();
     // The After Hour charge the system added says what it is and can be typed over.
     expect(screen.getByText('after hours')).toBeInTheDocument();
     expect(screen.queryByText('added by the system')).toBeNull();
@@ -328,58 +405,210 @@ describe('InvoicePricePanel — a job priced from the rate card', () => {
   it('offers a tax % even with no tax row yet, and saves only the rate', () => {
     const { onSave } = renderPanel({ line: UNQUOTED });
 
-    fireEvent.click(screen.getByRole('button', { name: /Tax/ }));
     const tax = screen.getByLabelText('Tax %');
-    const update = screen.getByRole('button', { name: 'Update Tax %' });
     expect(tax).toHaveValue('13');
-    expect(screen.getByText('No tax on this job.')).toBeInTheDocument();
+    // Nothing to send until the rate changes.
+    expect(saveButton()).toBeNull();
 
     fireEvent.change(tax, { target: { value: '120' } });
-    expect(update).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+    expect(tax).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('fix the highlighted values');
     fireEvent.change(tax, { target: { value: 'abc' } });
-    expect(update).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
 
     fireEvent.change(tax, { target: { value: '5' } });
-    fireEvent.click(update);
-    expect(onSave).toHaveBeenCalledWith({ taxPct: 5 });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton()!);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).toStrictEqual({ taxPct: 5 });
   });
 });
 
-describe('InvoicePricePanel — rates and the After Hour charge', () => {
-  it('typing a levy % and pressing Update saves the levy %, never an amount', () => {
+describe('InvoicePricePanel — rates, drafts and the save bar', () => {
+  it('typing a levy % and saving sends the levy %, never an amount', () => {
     const { onSave } = renderPanel();
 
-    fireEvent.click(screen.getByRole('button', { name: /Levy/ }));
     const levy = screen.getByLabelText('Levy %');
-    const update = screen.getByRole('button', { name: 'Update Levy %' });
     expect(levy).toHaveValue('5');
     // Nothing to send until the rate changes.
-    expect(update).toBeDisabled();
+    expect(saveButton()).toBeNull();
 
     fireEvent.change(levy, { target: { value: '7.5' } });
-    fireEvent.click(update);
+    // The table previews the server's arithmetic: 7.5% of carriage 92.50.
+    expect(within(rowOf('Levy')).getByText('6.94')).toBeInTheDocument();
+    expect(
+      screen.getByText('7.5% of the carriage $92.50 = $6.94 · added before services · tax is worked out after it'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(saveButton()!);
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledWith({ levyPct: 7.5 });
+    expect(onSave.mock.calls[0][0]).toStrictEqual({ levyPct: 7.5 });
   });
 
-  it('offers no rate inputs once the invoice is approved', () => {
+  it('offers no inputs and no actions once the invoice is approved', () => {
     renderPanel({ editable: false });
-    fireEvent.click(screen.getByRole('button', { name: /Levy/ }));
+
     expect(screen.queryByLabelText('Levy %')).toBeNull();
+    expect(screen.queryByLabelText('Tax %')).toBeNull();
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Add price line/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reprice/ })).toBeNull();
+    expect(screen.queryByTitle('Remove from invoice')).toBeNull();
+    // The rates are still read.
+    expect(screen.getByText('5%')).toBeInTheDocument();
+    expect(screen.getByText('Tax 13%')).toBeInTheDocument();
   });
 
   it('the After Hour row on a quoted job is typed over and saved with the other services', () => {
-    const { onSave, groupOf } = renderPanel();
+    const { onSave } = renderPanel();
 
     fireEvent.change(screen.getByLabelText('After Hour'), { target: { value: '35' } });
-    fireEvent.click(within(groupOf('SERVICE')).getByRole('button', { name: 'Update' }));
-    expect(onSave).toHaveBeenCalledWith({
+    fireEvent.click(saveButton()!);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).toStrictEqual({
       serviceAmounts: [
         { key: 'svc-ah', amount: 35 },
         { key: 'svc-tail', amount: 40 },
       ],
       manualLines: [],
     });
+  });
+
+  it('shows the save bar only while something differs, and Discard puts every draft back', () => {
+    const { onSwitchSource } = renderPanel();
+    const base = screen.getByLabelText('Base');
+
+    expect(saveButton()).toBeNull();
+    expect(discardButton()).toBeNull();
+
+    fireEvent.change(base, { target: { value: '90' } });
+    expect(screen.getByRole('status')).toHaveTextContent('1 unsaved change');
+    expect(saveButton()).toBeEnabled();
+    // Switching reprices the row on the server and would throw the draft away.
+    const card = within(rowOf('Distance')).getByRole('button', { name: 'Use card price' });
+    expect(card).toBeDisabled();
+    expect(card).toHaveAttribute('title', 'Save or discard your changes first');
+    fireEvent.click(card);
+    expect(onSwitchSource).not.toHaveBeenCalled();
+
+    // Typed back to what was saved: nothing to save any more.
+    fireEvent.change(base, { target: { value: '80' } });
+    expect(saveButton()).toBeNull();
+
+    fireEvent.change(base, { target: { value: '90' } });
+    fireEvent.change(screen.getByLabelText('Levy %'), { target: { value: '6' } });
+    expect(screen.getByRole('status')).toHaveTextContent('2 unsaved changes');
+
+    fireEvent.click(discardButton()!);
+    expect(saveButton()).toBeNull();
+    expect(discardButton()).toBeNull();
+    expect(screen.getByLabelText('Base')).toHaveValue('80.00');
+    expect(screen.getByLabelText('Levy %')).toHaveValue('5');
+    expect(within(rowOf('Distance')).getByRole('button', { name: 'Use card price' })).toBeEnabled();
+  });
+
+  it('a carriage change sends the carriage rows together and nothing else', () => {
+    const { onSave } = renderPanel();
+
+    fireEvent.change(screen.getByLabelText('Base'), { target: { value: '90' } });
+    fireEvent.click(saveButton()!);
+    expect(onSave.mock.calls[0][0]).toStrictEqual({ baseAmount: 90, distanceAmount: 12.5 });
+  });
+
+  it('a price line added by hand is saved with the services, and needs a name', () => {
+    const { onSave } = renderPanel();
+
+    fireEvent.click(screen.getByRole('button', { name: /Add price line/ }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '15' } });
+    // Money with no name would be dropped on save: refused until it has one.
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText('What is this for?'), { target: { value: 'Toll' } });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton()!);
+    expect(onSave.mock.calls[0][0]).toStrictEqual({
+      serviceAmounts: [
+        { key: 'svc-ah', amount: 30 },
+        { key: 'svc-tail', amount: 40 },
+      ],
+      manualLines: [{ label: 'Toll', amount: 15 }],
+    });
+  });
+});
+
+describe('InvoicePricePanel — the Job details tab', () => {
+  const DETAIL = {
+    id: 'c1',
+    orderNo: 'DRZ-20261201-0001',
+    clientReference: null,
+    client: { id: 'cl-1', code: 'DRZ', name: 'Daraz' },
+    driver: { id: 'd1', name: 'Imran Ali', code: 'D01', mobile: null },
+    status: 'DELIVERED',
+    statusLabel: 'Delivered',
+    priority: 'NORMAL',
+    taskType: 'PICKUP_DELIVERY',
+    sender: { name: 'Daraz Warehouse', phone: null, email: null, line1: '1 King St', province: 'ON', city: 'Toronto', postcode: 'M5H 1A1', lat: 43.6487, lng: -79.3817 },
+    receiver: { name: 'Ali Raza', phone: null, email: null, line1: '2 Queen St', province: 'ON', city: 'Mississauga', postcode: 'L5B 1A1', lat: null, lng: null },
+    pickupAfter: '2026-12-01T12:00:00.000Z',
+    pickupBefore: '2026-12-01T14:00:00.000Z',
+    deliverAfter: '2026-12-01T14:00:00.000Z',
+    deliverBefore: '2026-12-01T17:00:00.000Z',
+    assignedAt: '2026-12-01T11:00:00.000Z',
+    pickedUpAt: '2026-12-01T13:00:00.000Z',
+    deliveredAt: '2026-12-01T15:00:00.000Z',
+    generalNote: null,
+    serviceLevel: { id: 'sl-1', name: 'Expedite' },
+    freightItem: null,
+    additionalServices: [],
+    items: [
+      { id: 'i1', barcode: 'REF-1', description: 'Phones', qty: 2, weightLb: 10, lengthIn: 12, widthIn: 10, heightIn: 8, cubic: 0.0157 },
+    ],
+    timeline: [
+      { id: 't1', fromStatus: 'EN_ROUTE_TO_PICKUP', toStatus: 'AT_PICKUP', fromStatusLabel: 'En route to pickup', toStatusLabel: 'At pickup', driver: { id: 'd1', name: 'Imran Ali' }, actorEmail: null, note: null, recordedAt: '2026-12-01T12:00:00.000Z' },
+      { id: 't2', fromStatus: 'EN_ROUTE_TO_DELIVERY', toStatus: 'AT_DELIVERY', fromStatusLabel: 'En route to delivery', toStatusLabel: 'At delivery', driver: { id: 'd1', name: 'Imran Ali' }, actorEmail: null, note: null, recordedAt: '2026-12-01T14:20:00.000Z' },
+    ],
+    createdAt: '2026-11-30T10:00:00.000Z',
+    hasReleaseLetter: false,
+  } as unknown as ConsignmentDetail;
+
+  it('loads the job only when opened, and shows each stop\'s wait with no charged total', async () => {
+    const detailSpy = vi.spyOn(api, 'getConsignment').mockResolvedValue(DETAIL);
+    const podSpy = vi.spyOn(api, 'getPod').mockResolvedValue({ proof: [] });
+    renderPanel({
+      line: line({
+        waitMinutes: 100,
+        pickupWaitMinutes: 60,
+        deliveryWaitMinutes: 40,
+        freeWaitMinutes: 50,
+        chargedWaitMinutes: 50,
+      }),
+    });
+
+    expect(detailSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: /Job details/ }));
+    expect(screen.getByRole('tab', { name: /Job details/ })).toHaveAttribute('aria-selected', 'true');
+
+    // The fetched order replaces the invoice's snapshot once it arrives.
+    expect(await screen.findByText('Daraz Warehouse')).toBeInTheDocument();
+    expect(detailSpy).toHaveBeenCalledWith('c1');
+    expect(podSpy).toHaveBeenCalledWith('c1');
+
+    const waiting = screen.getByText('Waiting').closest('section');
+    if (!waiting) throw new Error('no Waiting section');
+    // A header and one row per stop — no free-minutes or charged total row.
+    expect(within(waiting).getAllByRole('row')).toHaveLength(3);
+    expect(within(waiting).getByText('Pickup')).toBeInTheDocument();
+    expect(within(waiting).getByText('Delivery')).toBeInTheDocument();
+    expect(within(waiting).getByText('60')).toBeInTheDocument();
+    expect(within(waiting).getByText('40')).toBeInTheDocument();
+    expect(within(waiting).queryByText('50')).toBeNull();
+    expect(within(waiting).queryByText(/Charged/i)).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Charged' })).toBeNull();
+
+    // The price table stays mounted behind it (so unsaved edits survive), but hidden.
+    expect(screen.queryByRole('textbox', { name: 'Levy %' })).toBeNull();
+    expect(screen.getByLabelText('Levy %').closest('[hidden]')).not.toBeNull();
   });
 });
 
@@ -411,6 +640,8 @@ describe('InvoicePricePanel — choosing the quote version', () => {
     renderPanel({ line: { ...UNQUOTED, cardOnly: true } });
 
     expect(await screen.findByLabelText('Priced from')).toHaveValue('__card__');
+    // A job switched to the card keeps a history worth reading.
+    expect(screen.getByRole('tab', { name: /Price history/ })).toBeInTheDocument();
   });
 
   it('shows "Rate card price" as chosen when the picked quote did not fit and the card priced the job', async () => {
@@ -451,6 +682,14 @@ describe('InvoicePricePanel — choosing the quote version', () => {
     renderPanel();
 
     expect(screen.getByText('Priced from quote Q-000123 v2 · Sara Khan')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Priced from')).toBeNull();
+    expect(quotesSpy).not.toHaveBeenCalled();
+  });
+
+  it('is not offered once the invoice is approved', () => {
+    quotesSpy.mockResolvedValue(quotesOf(VERSIONS));
+    renderPanel({ editable: false });
+
     expect(screen.queryByLabelText('Priced from')).toBeNull();
     expect(quotesSpy).not.toHaveBeenCalled();
   });

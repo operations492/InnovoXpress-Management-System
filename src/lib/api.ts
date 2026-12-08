@@ -370,6 +370,16 @@ export interface PodLegDto {
   /** Set when an admin swapped the files after the fact. */
   replacedAt: string | null;
   expiresInSeconds: number;
+  /** Who signed, as typed on the phone. Optional: older servers do not send it. */
+  signedByName?: string | null;
+  /** Pieces counted at this stop. */
+  itemCount?: number | null;
+  /**
+   * Where the driver was when the proof was taken, copied from their live
+   * position. `fixAt` is the device's fix time, not the moment of capture, so a
+   * stale position cannot pass for a precise one. Null when none was on file.
+   */
+  gps?: { lat: number; lng: number; accuracyM: number | null; fixAt: string | null } | null;
 }
 
 /** The two kinds of paperwork an order can carry. */
@@ -492,6 +502,8 @@ export interface ConsignmentDto {
   totals: ItemTotalsDto;
   proofs: Array<{ leg: string; capturedAt: string }>;
   timeline: TimelineDto[];
+  /** True when a release letter is on file for this order. */
+  hasReleaseLetter?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1706,6 +1718,8 @@ export interface InvoiceLineDto {
     qty: number;
     weightLb: number;
     items: Array<{ qty: number; description: string; weightLb: number | null }>;
+    /** The order's service level, or null when none was chosen. */
+    serviceLevel: { id: string; name: string } | null;
   };
   rateCardId: string | null;
   levyPct: number;
