@@ -52,7 +52,9 @@ function cardWith(rates: RouteRateDto[]): RateCardDetailDto {
   return {
     id: CARD_ID,
     name: 'Daraz 2026',
-    client: { id: 'c1', name: 'Daraz' },
+    clients: [{ id: 'c1', name: 'Daraz' }],
+    isGeneric: false,
+    revision: 1,
     zoneList: { id: 'zl-1', name: 'GTA' },
     validFrom: STAMP,
     validTo: '2026-12-31T00:00:00.000Z',

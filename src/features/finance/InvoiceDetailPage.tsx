@@ -269,7 +269,11 @@ export function InvoiceDetailPage() {
 
   const removeLine = useMutation({
     mutationFn: (lineId: string) => api.removeInvoiceLine(invoiceId, lineId),
-    onSuccess: (r) => landed(r, 'Job removed and returned to the pool'),
+    onSuccess: (r) => {
+      landed(r, 'Job removed and returned to the pool');
+      // The job is billable again: any cached "add jobs" list predates that.
+      void qc.invalidateQueries({ queryKey: ['invoiceCandidates'] });
+    },
     onError: failed,
   });
 
@@ -1096,7 +1100,8 @@ function JobRow({
   // job is not quoted or the card has no price for it.
   const vsCard =
     l.priceSource === 'QUOTE' && l.cardGrandTotal !== null ? l.grandTotal - l.cardGrandTotal : null;
-  const flagged = l.priceSource === 'QUOTE' || l.edited || Boolean(l.quoteNote);
+  const flagged =
+    l.priceSource === 'QUOTE' || l.edited || Boolean(l.quoteNote) || l.cardChanged;
 
   return (
     <tr
@@ -1131,6 +1136,14 @@ function JobRow({
               </Chip>
             )}
             {l.edited && <Chip tone="amber">Edited</Chip>}
+            {l.cardChanged && (
+              <Chip
+                tone="amber"
+                title="The rate card that prices this job is not the one it was priced from. Reprice to use the current card."
+              >
+                Card changed
+              </Chip>
+            )}
             {l.quoteNote && (
               <Chip tone="amber" title={l.quoteNote}>
                 Quote mismatch
@@ -1251,13 +1264,23 @@ function AddJobsModal({
           ? 'The start date must not be after the end date.'
           : null;
 
+  /*
+   * Keyed to this opening and never fresh from cache. The modal stays mounted,
+   * and "all time" gives the same dates on every opening that day, so a shared
+   * key used to paint last opening's list — often "no jobs" — while the real
+   * one loaded behind it. A new key per opening means a real loading state.
+   */
   const candidates = useQuery({
-    queryKey: ['invoiceCandidates', clientId, dates.from, dates.to],
+    queryKey: ['invoiceCandidates', clientId, dates.from, dates.to, openedAt],
     queryFn: () => api.invoiceCandidates({ clientId, from: dates.from, to: dates.to }),
     enabled: open && openedAt !== null && !rangeError,
-    staleTime: 30_000,
+    staleTime: 0,
     retry: 1,
   });
+  // Never claim "no jobs" from a list that is being replaced.
+  const loadingList =
+    candidates.isPending || (candidates.isFetching && !candidates.data?.jobs.length);
+  const refreshing = candidates.isFetching && !loadingList;
 
   // Ticks only ever name listed jobs: one that left the list (billed elsewhere,
   // or refused by the server and refetched) must not be priced, counted or sent.
@@ -1367,7 +1390,8 @@ function AddJobsModal({
 
           {!rangeError && !candidates.isError && (
             <span className="pb-2 font-mono text-[10px] text-muted-foreground">
-              {candidates.data ? `${jobs.length} available` : '…'}
+              {candidates.data && !loadingList ? `${jobs.length} available` : '…'}
+              {refreshing ? ' · Refreshing…' : ''}
             </span>
           )}
         </div>
@@ -1381,7 +1405,7 @@ function AddJobsModal({
               Retry
             </Button>
           </div>
-        ) : candidates.isPending ? (
+        ) : loadingList ? (
           <p className="py-6 text-center text-[12px] text-muted-foreground">Loading jobs…</p>
         ) : jobs.length === 0 ? (
           <p className="py-6 text-center text-[12px] text-muted-foreground">
@@ -1431,12 +1455,22 @@ function AddJobsModal({
                       <span className="block truncate">
                         {j.receiverName}{' '}
                         <span className="text-muted-foreground">{j.receiverCity}</span>
-                        {priced?.ok && priced.rateCardId === null && (
-                          // Goes on at $0 to be priced by hand; say so beside the $0.
-                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                            No rate card
-                          </span>
-                        )}
+                        {priced?.ok &&
+                          (priced.rateCard ? (
+                            <span
+                              className="ml-2 text-[10px] text-muted-foreground"
+                              title={`Priced from ${priced.rateCard.name}`}
+                            >
+                              {priced.rateCard.name}
+                            </span>
+                          ) : (
+                            priced.rateCardId === null && (
+                              // Goes on at $0 to be priced by hand; say so beside the $0.
+                              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                No rate card
+                              </span>
+                            )
+                          ))}
                       </span>
                       {gone ? (
                         <span className="block text-[10px] text-muted-foreground">

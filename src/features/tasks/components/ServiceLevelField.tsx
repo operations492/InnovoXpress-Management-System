@@ -177,7 +177,14 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
           Not on this customer&apos;s rate card — the job won&apos;t price until the card covers it.
         </span>
       )}
-      {onCard && <span className="text-[11px] text-emerald-700">On this customer&apos;s rate card.</span>}
+      {/* Named, because the card in force may be the Generic one rather than the customer's own. */}
+      {onCard && (
+        <span className="text-[11px] text-emerald-700">
+          {card.data?.rateCard
+            ? `On rate card: ${card.data.rateCard.name}`
+            : 'On this customer’s rate card.'}
+        </span>
+      )}
     </div>
   );
 }

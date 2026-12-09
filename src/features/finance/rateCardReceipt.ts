@@ -87,6 +87,21 @@ const STYLE = `
 @media print{@page{size:A4;margin:12mm;}body{margin:0;}.ix-receipt{padding:0;}}
 </style>`;
 
+/**
+ * Who the card prices for. A card can serve several customers, and the
+ * Generic card serves none by name — it catches everyone without a match.
+ */
+function customerBlock(clients: RateCardQuoteDto['card']['clients']): string {
+  if (clients.length === 0) {
+    return '      <div class="ix-bold">Generic — any customer without a matching card</div>';
+  }
+  const label = clients.length === 1 ? 'Customer code' : 'Customer codes';
+  return [
+    `      <div class="ix-bold">${esc(clients.map((c) => c.name).join(', '))}</div>`,
+    `      <div>${label} ${esc(clients.map((c) => c.code).join(', '))}</div>`,
+  ].join('\n');
+}
+
 export function receiptHtml(quote: RateCardQuoteDto, meta: ReceiptMeta): string {
   const find = (key: string) => quote.lines.find((l) => l.key === key);
   const amount = (key: string) => find(key)?.amount ?? 0;
@@ -132,13 +147,12 @@ export function receiptHtml(quote: RateCardQuoteDto, meta: ReceiptMeta): string 
 
   <div class="ix-meta">
     <div>
-      <div class="ix-bold">${esc(quote.card.client.name)}</div>
-      <div>Customer code ${esc(quote.card.client.code)}</div>
+${customerBlock(quote.card.clients)}
     </div>
     <table class="ix-pairs">
       <tr><td>Priced on</td><td>${esc(meta.on)}</td></tr>
       <tr><td>Rate card</td><td>${esc(quote.card.name)}</td></tr>
-      <tr><td>Zone listing</td><td>${esc(quote.card.zoneList.name)}</td></tr>
+      <tr><td>Zone listing</td><td>${esc(quote.card.zoneList?.name ?? 'No zone list')}</td></tr>
     </table>
   </div>
 

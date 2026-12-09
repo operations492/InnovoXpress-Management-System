@@ -21,6 +21,18 @@ import { InvoicePricePanel, type InvoicePricePanelProps } from '../components/In
 
 const auth = vi.hoisted(() => ({ role: 'admin' as 'admin' | 'operator' }));
 
+// The rate card window has its own tests; here it only has to open and close.
+vi.mock('../components/rateCard/RateCardDialog', () => ({
+  RateCardDialog: ({ cardId, onClose }: { cardId: string; onClose: () => void }) => (
+    <div role="dialog" aria-label="Rate card window">
+      {`Card ${cardId}`}
+      <button type="button" onClick={onClose}>
+        Close card
+      </button>
+    </div>
+  ),
+}));
+
 vi.mock('@/state/AuthProvider', () => ({
   useAuth: () => ({
     user: {
@@ -81,6 +93,9 @@ function line(over: Partial<InvoiceLineDto> = {}): InvoiceLineDto {
       serviceLevel: null,
     },
     rateCardId: 'card-1',
+    rateCard: { id: 'card-1', name: 'Daraz 2026', isGeneric: false },
+    cardChanged: false,
+    rateTerms: { card: null, quote: null },
     levyPct: 5,
     taxPct: 13,
     cardOnly: false,
@@ -212,6 +227,53 @@ describe('InvoicePricePanel — the frame', () => {
   it('keeps Remove visible but refused, with its reason, when jobs may not leave the invoice', () => {
     renderPanel({ canRemove: false });
     expect(screen.getByTitle('Re-open the invoice to remove jobs')).toBeDisabled();
+  });
+
+  it('names the rate card that priced the job, and opens it; closing reads the invoice again', () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    renderPanel();
+
+    expect(screen.queryByText('No rate card')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Rate card window' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rate card: Daraz 2026' }));
+    const dialog = screen.getByRole('dialog', { name: 'Rate card window' });
+    expect(within(dialog).getByText('Card card-1')).toBeInTheDocument();
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['invoice', 'inv-1'] });
+
+    // The card may have been edited: whether it now differs is the server's to say.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close card' }));
+    expect(screen.queryByRole('dialog', { name: 'Rate card window' })).toBeNull();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['invoice', 'inv-1'] });
+  });
+
+  it('names the Generic card like any other', () => {
+    renderPanel({
+      line: line({ rateCardId: 'gen', rateCard: { id: 'gen', name: 'Generic', isGeneric: true } }),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rate card: Generic' }));
+    expect(within(screen.getByRole('dialog')).getByText('Card gen')).toBeInTheDocument();
+  });
+
+  it('keeps the "No rate card" chip, and nothing to open, when no card priced the job', () => {
+    renderPanel({ line: line({ rateCardId: null, rateCard: null }) });
+
+    expect(screen.getByText('No rate card')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Rate card:/ })).toBeNull();
+  });
+
+  it('says when the card changed after the job was priced, and leaves Reprice to the user', () => {
+    const notice =
+      'The rate card changed after this job was priced. Reprice to use the new prices, or keep the current price.';
+    const first = renderPanel();
+    expect(screen.queryByText(notice)).toBeNull();
+    first.unmount();
+
+    const { onReprice } = renderPanel({ line: line({ cardChanged: true }) });
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reprice/ })).toBeEnabled();
+    expect(onReprice).not.toHaveBeenCalled();
   });
 });
 
@@ -572,7 +634,7 @@ describe('InvoicePricePanel — the Job details tab', () => {
     hasReleaseLetter: false,
   } as unknown as ConsignmentDetail;
 
-  it('loads the job only when opened, and shows each stop\'s wait with no charged total', async () => {
+  it('loads the job only when opened, and shows each stop\'s wait, then the total, free and charged minutes', async () => {
     const detailSpy = vi.spyOn(api, 'getConsignment').mockResolvedValue(DETAIL);
     const podSpy = vi.spyOn(api, 'getPod').mockResolvedValue({ proof: [] });
     renderPanel({
@@ -596,19 +658,41 @@ describe('InvoicePricePanel — the Job details tab', () => {
 
     const waiting = screen.getByText('Waiting').closest('section');
     if (!waiting) throw new Error('no Waiting section');
-    // A header and one row per stop — no free-minutes or charged total row.
-    expect(within(waiting).getAllByRole('row')).toHaveLength(3);
-    expect(within(waiting).getByText('Pickup')).toBeInTheDocument();
-    expect(within(waiting).getByText('Delivery')).toBeInTheDocument();
-    expect(within(waiting).getByText('60')).toBeInTheDocument();
-    expect(within(waiting).getByText('40')).toBeInTheDocument();
-    expect(within(waiting).queryByText('50')).toBeNull();
-    expect(within(waiting).queryByText(/Charged/i)).toBeNull();
+    // A header, one row per stop, then the job-wide total, free and charged minutes.
+    expect(within(waiting).getAllByRole('row')).toHaveLength(6);
+    const minutesOf = (label: string) => {
+      const tr = within(waiting).getByText(label).closest('tr');
+      if (!tr) throw new Error(`no ${label} row`);
+      return tr.lastElementChild?.textContent;
+    };
+    expect(minutesOf('Pickup')).toBe('60');
+    expect(minutesOf('Delivery')).toBe('40');
+    // Pickup + delivery, with the free minutes taken off that sum once.
+    expect(minutesOf('Total')).toBe('100');
+    expect(minutesOf('Free')).toBe('50');
+    expect(minutesOf('Charged')).toBe('50');
+    // The Price tab's own "Charged" column is hidden behind this tab, not shown twice.
     expect(screen.queryByRole('columnheader', { name: 'Charged' })).toBeNull();
 
     // The price table stays mounted behind it (so unsaved edits survive), but hidden.
     expect(screen.queryByRole('textbox', { name: 'Levy %' })).toBeNull();
     expect(screen.getByLabelText('Levy %').closest('[hidden]')).not.toBeNull();
+  });
+
+  it('shows a dash, not 0, for wait figures the job does not have', async () => {
+    vi.spyOn(api, 'getConsignment').mockResolvedValue(DETAIL);
+    vi.spyOn(api, 'getPod').mockResolvedValue({ proof: [] });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Job details/ }));
+    await screen.findByText('Daraz Warehouse');
+
+    const waiting = screen.getByText('Waiting').closest('section');
+    if (!waiting) throw new Error('no Waiting section');
+    for (const label of ['Total', 'Free', 'Charged']) {
+      const tr = within(waiting).getByText(label).closest('tr');
+      expect(tr?.lastElementChild?.textContent).toBe('—');
+    }
   });
 });
 
