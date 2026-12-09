@@ -809,7 +809,8 @@ export function InvoiceDetailPage() {
           <div className="flex flex-col gap-2 text-[12px]">
             <p>
               Every job on this invoice is priced from the rate card, as if it had no quote.
-              Quoted prices and hand edits on those jobs are replaced.
+              Quoted prices, typed prices and typed rates on those jobs are replaced; added price
+              lines are kept.
             </p>
             <p>Jobs the rate card can&apos;t price are skipped and left as they are.</p>
             <p className="text-muted-foreground">
