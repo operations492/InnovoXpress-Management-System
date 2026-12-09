@@ -1,8 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Icon, IconButton, Input } from '@/ui';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import {
+  ServicePickerContent,
+  ServicePickerEmpty,
+  ServicePickerHeading,
+  ServicePickerRow,
+  ServicePickerStatus,
+  ServicePickerTrigger,
+  ServicePickerWarning,
+  type ServicePickerTag,
+} from '@/features/tasks/components/ServicePickerPanel';
 import {
   api,
   type EditInvoiceLinePayload,
@@ -13,7 +23,7 @@ import {
   type RateTermsDto,
   type RateTermsInput,
 } from '@/lib/api';
-import { Chip, NUM, T_TH, type ChipTone } from './invoiceUi';
+import { Chip, NUM, T_TH } from './invoiceUi';
 
 /*
  * The Price tab of one job on an invoice: a single table that reads top to
@@ -330,6 +340,8 @@ interface ManualDraft {
   label: string;
   amount: string;
   origin: InvoicePriceLineDto | null;
+  /** The service ticked in Add service that added this line, in this editing session. */
+  serviceId?: string;
 }
 
 interface Drafts {
@@ -703,16 +715,22 @@ export function PriceTab({
     }));
   const removeManual = (uid: string) =>
     setDrafts((d) => ({ ...d, manual: d.manual.filter((m) => m.uid !== uid) }));
-  /** A new hand-added line: blank, or a picked service at its price — editable either way. */
-  const addManual = (label = '', amount = '0.00') => {
+  /** A new hand-added line: blank, or a ticked service at its price — editable either way. */
+  const addManual = (label = '', amount = '0.00', serviceId?: string) => {
     newRows.current += 1;
     const uid = `new-${newRows.current}`;
     setDrafts((d) =>
       d.manual.length >= MAX_MANUAL
         ? d
-        : { ...d, manual: [...d.manual, { uid, label, amount, origin: null }] },
+        : { ...d, manual: [...d.manual, { uid, label, amount, origin: null, serviceId }] },
     );
   };
+  /** Takes back the lines ticking these services added; lines typed or saved are left alone. */
+  const untickServices = (serviceIds: string[]) =>
+    setDrafts((d) => ({
+      ...d,
+      manual: d.manual.filter((m) => m.serviceId === undefined || !serviceIds.includes(m.serviceId)),
+    }));
   const setTerm = (side: Side, f: TermField, v: string) =>
     setDrafts((d) => ({ ...d, terms: { ...d.terms, [side]: { ...d.terms[side], [f]: v } } }));
 
@@ -985,9 +1003,11 @@ export function PriceTab({
                       <ServicePicker
                         invoiceId={invoiceId}
                         lineId={line.id}
-                        disabled={busy || atCap}
-                        added={drafts.manual.map((m) => m.label)}
-                        onPick={(s) => addManual(s.name, fmt(s.rate))}
+                        busy={busy}
+                        atCap={atCap}
+                        manual={drafts.manual}
+                        onTick={(s) => addManual(s.name, fmt(s.rate), s.id)}
+                        onUntick={untickServices}
                       />
                     </div>
                   </td>
@@ -1326,17 +1346,27 @@ function TermInput({
 
 type ServiceOption = InvoiceLineServiceOptionsDto['services'][number];
 
-const SERVICE_SOURCE: Record<ServiceOption['source'], { text: string; tone: ChipTone }> = {
-  CARD: { text: 'Card', tone: 'sky' },
-  GENERIC: { text: 'Generic', tone: 'level' },
-  STANDARD: { text: 'Standard', tone: 'same' },
+/** Where a service's price comes from, tagged the way the consignment form's picker tags "their price". */
+const SERVICE_SOURCE: Record<ServiceOption['source'], ServicePickerTag> = {
+  CARD: { text: 'Card', tone: 'card' },
+  GENERIC: { text: 'Generic', tone: 'card' },
+  STANDARD: { text: 'Standard', tone: 'standard' },
 };
+
+const normalName = (s: string) => s.trim().toLowerCase();
 
 /*
  * Add service: the services this job may be billed, each at the price it would
- * get, read from the server only once the list is opened. Picking one adds a
- * hand-added line at that price — the same editable draft as Add price line,
- * saved the same way — so nothing here prices anything by itself.
+ * get, read from the server only once the list is opened. It looks and works
+ * like the consignment form's Additional services (the same ServicePickerPanel
+ * pieces): ticking a service adds a hand-added line at that price — the same
+ * editable draft as Add price line, saved the same way — and unticking it takes
+ * that unsaved line back, so nothing here prices anything by itself.
+ *
+ * A tick is remembered on the draft line it added (`serviceId`), not here, so a
+ * line removed from the table, Discard, or a save all clear it with no
+ * bookkeeping of their own. Services already on the job, and ones whose name a
+ * typed or saved line already carries, show ticked and cannot be changed.
  *
  * The Radix popover, `modal`, for the reason ClientServicesField gives: the
  * panel may sit inside a Radix dialog, which makes everything outside it inert.
@@ -1344,99 +1374,130 @@ const SERVICE_SOURCE: Record<ServiceOption['source'], { text: string; tone: Chip
 function ServicePicker({
   invoiceId,
   lineId,
-  disabled,
-  added,
-  onPick,
+  busy,
+  atCap,
+  manual,
+  onTick,
+  onUntick,
 }: {
   invoiceId: string;
   lineId: string;
-  disabled: boolean;
-  /** Labels of the lines already added here, so a service is not added twice by accident. */
-  added: string[];
-  onPick: (s: ServiceOption) => void;
+  busy: boolean;
+  /** At the hand-added line cap: nothing more may be ticked, though a tick may be taken back. */
+  atCap: boolean;
+  /** The hand-added lines as drafted. */
+  manual: ManualDraft[];
+  onTick: (s: ServiceOption) => void;
+  onUntick: (serviceIds: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const options = useQuery({
     queryKey: ['invoice-line-service-options', invoiceId, lineId],
     queryFn: () => api.listInvoiceLineServiceOptions(invoiceId, lineId),
     enabled: open,
   });
-  const addedNames = new Set(added.map((l) => l.trim().toLowerCase()));
+
+  const ticked = new Set(manual.flatMap((m) => (m.serviceId === undefined ? [] : [m.serviceId])));
+  // Lines not added by a tick here, so a service is not added twice by accident.
+  const otherNames = new Set(
+    manual.filter((m) => m.serviceId === undefined).map((m) => normalName(m.label)),
+  );
+  const count = ticked.size;
+  const capText = `A job can carry at most ${MAX_MANUAL} added lines`;
+
   const card = options.data?.rateCard ?? null;
+  const services = options.data?.services ?? [];
+  const q = query.trim().toLowerCase();
+  const match = (s: ServiceOption) => !q || s.name.toLowerCase().includes(q);
+  const theirRows = services.filter((s) => s.source !== 'STANDARD').filter(match);
+  const standardRows = services.filter((s) => s.source === 'STANDARD').filter(match);
+  // With no card, the list is the standard one alone — as on an order with no customer.
+  const showTheirs = card !== null || services.some((s) => s.source !== 'STANDARD');
+
+  const option = (s: ServiceOption) => {
+    const mine = ticked.has(s.id);
+    const note = s.onJob
+      ? 'on this job'
+      : !mine && otherNames.has(normalName(s.name))
+        ? 'added'
+        : null;
+    return (
+      <ServicePickerRow
+        key={s.id}
+        name={s.name}
+        rate={s.rate}
+        checked={mine || note !== null}
+        disabled={busy || note !== null || (atCap && !mine)}
+        note={note}
+        tag={SERVICE_SOURCE[s.source]}
+        onToggle={(on) => (on ? onTick(s) : onUntick([s.id]))}
+      />
+    );
+  };
 
   return (
     <Popover modal open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-primary"
-          disabled={disabled}
-          aria-haspopup="listbox"
-          leadingIcon={<Icon name="plus" size={13} />}
+        <ServicePickerTrigger
+          open={open}
+          muted={count === 0}
+          // A line ticked here can always be taken back, even at the cap.
+          disabled={busy || (atCap && count === 0)}
+          title={atCap ? capText : undefined}
+          className="w-[260px] max-w-full"
         >
-          Add service
-        </Button>
+          {count === 0 ? 'Add service…' : `Add service · ${count} added`}
+        </ServicePickerTrigger>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        collisionPadding={8}
-        className="w-[min(360px,calc(100vw-1rem))] gap-0 p-0"
+      <ServicePickerContent
+        query={query}
+        onQueryChange={setQuery}
+        count={count}
+        onClear={() => onUntick([...ticked])}
+        onDone={() => setOpen(false)}
+        notice={atCap ? <ServicePickerWarning>{capText}.</ServicePickerWarning> : undefined}
       >
-        <div className="border-b border-border px-3 py-2 text-[12px] font-semibold text-muted-foreground">
-          {options.data
-            ? card
-              ? `Priced from ${card.name}`
-              : 'No rate card · standard prices'
-            : 'Services for this job'}
-        </div>
-        <div
-          role="listbox"
-          aria-label="Services"
-          className="max-h-[40dvh] overflow-y-auto overscroll-contain sm:max-h-[300px]"
-        >
-          {options.isPending ? (
-            <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">Loading…</p>
-          ) : options.isError ? (
-            <p className="px-3 py-6 text-center text-[13px] text-destructive">
-              Couldn't load the services. Close and try again.
-            </p>
-          ) : options.data.services.length === 0 ? (
-            <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">
-              No services are priced for this job.
-            </p>
-          ) : (
-            options.data.services.map((s) => {
-              const here = s.onJob
-                ? 'on this job'
-                : addedNames.has(s.name.trim().toLowerCase())
-                  ? 'added'
-                  : null;
-              const tag = SERVICE_SOURCE[s.source];
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  aria-disabled={here !== null || undefined}
-                  disabled={here !== null}
-                  onClick={() => {
-                    onPick(s);
-                    setOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-foreground enabled:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-55"
-                >
-                  <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
-                  <Chip tone={tag.tone}>{tag.text}</Chip>
-                  {here && <span className="text-[11.5px] text-muted-foreground">{here}</span>}
-                  <span className={cn(NUM, 'w-[76px] shrink-0 text-right')}>{money(s.rate)}</span>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </PopoverContent>
+        {options.isPending ? (
+          <ServicePickerStatus>Loading…</ServicePickerStatus>
+        ) : options.isError ? (
+          <ServicePickerStatus error>Couldn't load the services. Close and try again.</ServicePickerStatus>
+        ) : (
+          <>
+            {/* ------------------------------------------- the job's rate card */}
+            {showTheirs && (
+              <>
+                <ServicePickerHeading>
+                  {card ? `Their rate card · ${card.name}` : 'Their rate card'}
+                </ServicePickerHeading>
+                {theirRows.length === 0 ? (
+                  <ServicePickerEmpty>
+                    {q ? 'Nothing matches.' : 'No charges are priced on their card.'}
+                  </ServicePickerEmpty>
+                ) : (
+                  theirRows.map(option)
+                )}
+              </>
+            )}
+
+            {/* ------------------------------------------- the standard list */}
+            <ServicePickerHeading>
+              {showTheirs ? 'Standard list · billed at the standard price' : 'Standard list'}
+            </ServicePickerHeading>
+            {standardRows.length === 0 ? (
+              <ServicePickerEmpty>
+                {q
+                  ? 'Nothing matches.'
+                  : showTheirs
+                    ? 'Every priced charge is already in their list above.'
+                    : 'No services are priced for this job.'}
+              </ServicePickerEmpty>
+            ) : (
+              standardRows.map(option)
+            )}
+          </>
+        )}
+      </ServicePickerContent>
     </Popover>
   );
 }

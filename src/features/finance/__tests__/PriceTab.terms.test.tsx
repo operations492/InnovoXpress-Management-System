@@ -322,35 +322,92 @@ describe('PriceTab — Add service', () => {
     ],
   };
 
-  it('loads only when opened, and adds the picked service as an editable line', async () => {
+  /** A service's row in the open picker — the label wrapping its tick-box. */
+  const rowOf = (name: string) => screen.getByText(name, { selector: 'span' }).closest('label') as HTMLElement;
+  const boxOf = (name: string) => within(rowOf(name)).getByRole('checkbox');
+  const open = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    await screen.findByText('Their rate card · Generic');
+  };
+
+  it('loads only when opened, and lists the services the way the consignment picker does', async () => {
     const list = vi.spyOn(api, 'listInvoiceLineServiceOptions').mockResolvedValue(OPTIONS);
-    const { onSave } = renderTab(lineOf());
+    renderTab(lineOf());
     expect(list).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /Add price line/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
-    expect(await screen.findByText('Priced from Generic')).toBeInTheDocument();
+    await open();
     expect(list).toHaveBeenCalledWith('inv-1', 'line-1');
+    expect(screen.getByPlaceholderText('Search services')).toBeInTheDocument();
+    expect(screen.getByText('Standard list · billed at the standard price')).toBeInTheDocument();
 
-    const tailgate = screen.getByRole('option', { name: /Tailgate/ });
-    expect(tailgate).toBeDisabled();
-    expect(within(tailgate).getByText('on this job')).toBeInTheDocument();
-    expect(within(tailgate).getByText('Generic')).toBeInTheDocument();
-    expect(within(screen.getByRole('option', { name: /Liftgate/ })).getByText('Standard')).toBeInTheDocument();
-    const inside = screen.getByRole('option', { name: /Inside delivery/ });
-    expect(within(inside).getByText('Card')).toBeInTheDocument();
-    expect(within(inside).getByText('$40.00')).toBeInTheDocument();
+    expect(within(rowOf('Tailgate')).getByText('Generic')).toBeInTheDocument();
+    expect(within(rowOf('Liftgate')).getByText('Standard')).toBeInTheDocument();
+    expect(within(rowOf('Inside delivery')).getByText('Card')).toBeInTheDocument();
+    expect(within(rowOf('Inside delivery')).getByText('$40.00')).toBeInTheDocument();
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+  });
 
-    fireEvent.click(inside);
-    expect(screen.queryByRole('option', { name: /Inside delivery/ })).toBeNull();
+  it('ticking adds an editable line at the service price, and unticking takes it back', async () => {
+    vi.spyOn(api, 'listInvoiceLineServiceOptions').mockResolvedValue(OPTIONS);
+    const { onSave } = renderTab(lineOf());
+    await open();
+
+    fireEvent.click(boxOf('Inside delivery'));
+    expect(boxOf('Inside delivery')).toBeChecked();
     expect(screen.getByDisplayValue('Inside delivery')).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Amount' })).toHaveValue('40.00');
+    expect(screen.getByDisplayValue('40.00')).toBeInTheDocument();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+
+    fireEvent.click(boxOf('Inside delivery'));
+    expect(boxOf('Inside delivery')).not.toBeChecked();
+    expect(screen.queryByDisplayValue('Inside delivery')).toBeNull();
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+
+    fireEvent.click(boxOf('Liftgate'));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByText('Their rate card · Generic')).toBeNull();
+    expect(screen.getByRole('button', { name: /Add service · 1 added/ })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Amount' })).toHaveValue('30.00');
 
     save();
     expect(onSave.mock.calls[0][0]).toEqual({
       serviceAmounts: [],
-      manualLines: [{ label: 'Inside delivery', amount: 40 }],
+      manualLines: [{ label: 'Liftgate', amount: 30 }],
     });
+  });
+
+  it('shows a service already on the job ticked, locked and marked', async () => {
+    vi.spyOn(api, 'listInvoiceLineServiceOptions').mockResolvedValue(OPTIONS);
+    renderTab(lineOf());
+    await open();
+
+    const tailgate = boxOf('Tailgate');
+    expect(tailgate).toBeChecked();
+    expect(tailgate).toBeDisabled();
+    expect(within(rowOf('Tailgate')).getByText('on this job')).toBeInTheDocument();
+    fireEvent.click(tailgate);
+    expect(screen.queryByDisplayValue('Tailgate')).toBeNull();
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+  });
+
+  it('at the cap, says so and locks the unticked rows, but a tick can still be taken back', async () => {
+    vi.spyOn(api, 'listInvoiceLineServiceOptions').mockResolvedValue(OPTIONS);
+    const manual = Array.from({ length: 19 }, (_, i) =>
+      row({ key: `m${i}`, kind: 'MANUAL', label: `Extra ${i}`, amount: 1, sortOrder: 20 + i }),
+    );
+    const line = lineOf();
+    renderTab({ ...line, priceLines: [...line.priceLines, ...manual] });
+    await open();
+
+    fireEvent.click(boxOf('Inside delivery'));
+    expect(screen.getByText('A job can carry at most 20 added lines.')).toBeInTheDocument();
+    expect(boxOf('Liftgate')).toBeDisabled();
+    expect(boxOf('Inside delivery')).toBeEnabled();
+
+    fireEvent.click(boxOf('Inside delivery'));
+    expect(screen.queryByText('A job can carry at most 20 added lines.')).toBeNull();
+    expect(boxOf('Liftgate')).toBeEnabled();
   });
 
   it('stops adding lines at the 20-line cap', () => {

@@ -1,9 +1,19 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Checkbox, Icon, Input } from '@/ui';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Icon } from '@/ui';
+import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
+import {
+  ServicePickerContent,
+  ServicePickerEmpty,
+  ServicePickerHeading,
+  ServicePickerRow,
+  ServicePickerStatus,
+  ServicePickerTrigger,
+  ServicePickerWarning,
+  type ServicePickerTag,
+} from './ServicePickerPanel';
 
 /*
  * Additional services on an order — the charges a job can be billed on top of
@@ -46,6 +56,8 @@ interface Row {
 }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
+
+const THEIR_PRICE: ServicePickerTag = { text: 'their price', tone: 'card' };
 
 export function ClientServicesField({
   clientId,
@@ -116,6 +128,17 @@ export function ClientServicesField({
   const toggle = (id: string, on: boolean) =>
     onChange(on ? [...new Set([...value, id])] : value.filter((x) => x !== id));
 
+  const option = (r: Row) => (
+    <ServicePickerRow
+      key={r.id}
+      name={r.name}
+      rate={r.rate}
+      checked={value.includes(r.id)}
+      tag={r.theirs ? THEIR_PRICE : null}
+      onToggle={(on) => toggle(r.id, on)}
+    />
+  );
+
   const count = value.length;
   const loading = catalogue.isPending || (Boolean(clientId) && theirs.isPending);
 
@@ -150,118 +173,59 @@ export function ClientServicesField({
       */}
       <Popover modal open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-haspopup="listbox"
-            className={cn(
-              'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs outline-none transition-colors',
-              'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-              open && 'border-ring ring-[3px] ring-ring/50',
-              disabled && 'cursor-not-allowed opacity-60',
-            )}
-          >
-            <span className={cn('truncate', count === 0 && 'text-muted-foreground')}>
-              {count === 0 ? 'Select services…' : `${count} service${count > 1 ? 's' : ''} selected`}
-            </span>
-            <Icon
-              name="chevronRight"
-              size={15}
-              className={cn(
-                'shrink-0 text-muted-foreground transition-transform',
-                open ? '-rotate-90' : 'rotate-90',
-              )}
-            />
-          </button>
+          <ServicePickerTrigger open={open} muted={count === 0} disabled={disabled}>
+            {count === 0 ? 'Select services…' : `${count} service${count > 1 ? 's' : ''} selected`}
+          </ServicePickerTrigger>
         </PopoverTrigger>
-        {/* The min width is capped at the viewport, so on a 360px phone the
-            panel narrows instead of running off the screen. */}
-        <PopoverContent
-          align="start"
-          collisionPadding={8}
-          className="w-(--radix-popover-trigger-width) min-w-[min(340px,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] gap-0 p-0"
+        <ServicePickerContent
+          query={query}
+          onQueryChange={setQuery}
+          count={count}
+          onClear={() => onChange([])}
+          onDone={() => setOpen(false)}
         >
-        <div className="flex flex-col">
-          <div className="border-b border-border p-2">
-            <Input
-              autoFocus
-              icon={<Icon name="search" size={15} />}
-              placeholder="Search services"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+          {loading ? (
+            <ServicePickerStatus>Loading…</ServicePickerStatus>
+          ) : (
+            <>
+              {/* ---------------------------------------- the customer's own */}
+              {clientId && (
+                <>
+                  <ServicePickerHeading>
+                    {theirs.data?.rateCard
+                      ? `Their rate card · ${theirs.data.rateCard.name}`
+                      : 'Their rate card'}
+                  </ServicePickerHeading>
+                  {theirs.data?.problem ? (
+                    <ServicePickerWarning>{theirs.data.problem}</ServicePickerWarning>
+                  ) : theirRows.filter(match).length === 0 ? (
+                    <ServicePickerEmpty>
+                      {q ? 'Nothing matches.' : 'No charges are priced on their card.'}
+                    </ServicePickerEmpty>
+                  ) : (
+                    theirRows.filter(match).map(option)
+                  )}
+                </>
+              )}
 
-          <div className="max-h-[40dvh] overflow-y-auto overscroll-contain sm:max-h-[300px]">
-            {loading ? (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">Loading…</p>
-            ) : (
-              <>
-                {/* ---------------------------------------- the customer's own */}
-                {clientId && (
-                  <>
-                    <Heading>
-                      {theirs.data?.rateCard
-                        ? `Their rate card · ${theirs.data.rateCard.name}`
-                        : 'Their rate card'}
-                    </Heading>
-                    {theirs.data?.problem ? (
-                      <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-amber-800">
-                        <Icon name="bell" size={13} className="mt-px shrink-0" />
-                        {theirs.data.problem}
-                      </p>
-                    ) : theirRows.filter(match).length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-muted-foreground">
-                        {q ? 'Nothing matches.' : 'No charges are priced on their card.'}
-                      </p>
-                    ) : (
-                      theirRows
-                        .filter(match)
-                        .map((r) => (
-                          <Option key={r.id} r={r} checked={value.includes(r.id)} onToggle={toggle} />
-                        ))
-                    )}
-                  </>
-                )}
-
-                {/* ---------------------------------------- the standard list */}
-                <Heading>
-                  {clientId ? 'Standard list · billed at the standard price' : 'Standard list'}
-                </Heading>
-                {standardRows.filter(match).length === 0 ? (
-                  <p className="px-3 py-2 text-xs text-muted-foreground">
-                    {q
-                      ? 'Nothing matches.'
-                      : clientId
-                        ? 'Every priced charge is already in their list above.'
-                        : 'No charges in the catalogue have a standard price yet.'}
-                  </p>
-                ) : (
-                  standardRows
-                    .filter(match)
-                    .map((r) => (
-                      <Option key={r.id} r={r} checked={value.includes(r.id)} onToggle={toggle} />
-                    ))
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2">
-            <span className="min-w-0 truncate font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
-              {count} selected
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button variant="ghost" size="sm" onClick={() => onChange([])} disabled={count === 0}>
-                Clear all
-              </Button>
-              <Button variant="utility" size="sm" onClick={() => setOpen(false)}>
-                Done
-              </Button>
-            </div>
-          </div>
-        </div>
-        </PopoverContent>
+              {/* ---------------------------------------- the standard list */}
+              <ServicePickerHeading>
+                {clientId ? 'Standard list · billed at the standard price' : 'Standard list'}
+              </ServicePickerHeading>
+              {standardRows.filter(match).length === 0 ? (
+                <ServicePickerEmpty>
+                  {q
+                    ? 'Nothing matches.'
+                    : clientId
+                      ? 'Every priced charge is already in their list above.'
+                      : 'No charges in the catalogue have a standard price yet.'}
+                </ServicePickerEmpty>
+              ) : (
+                standardRows.filter(match).map(option)
+              )}
+            </>
+          )}
+        </ServicePickerContent>
       </Popover>
 
       {/* Selected chips, removable without opening the dropdown. */}
@@ -308,38 +272,5 @@ export function ClientServicesField({
         </div>
       )}
     </div>
-  );
-}
-
-/* ----------------------------------------------------------- fragments */
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="sticky top-0 border-b bg-muted px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-      {children}
-    </div>
-  );
-}
-
-function Option({
-  r,
-  checked,
-  onToggle,
-}: {
-  r: Row;
-  checked: boolean;
-  onToggle: (id: string, on: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-muted md:py-1.5">
-      <Checkbox checked={checked} onChange={(e) => onToggle(r.id, e.target.checked)} />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{r.name}</span>
-      <span className="shrink-0 font-mono text-xs text-muted-foreground">{money(r.rate)}</span>
-      {r.theirs && (
-        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-          their price
-        </span>
-      )}
-    </label>
   );
 }
