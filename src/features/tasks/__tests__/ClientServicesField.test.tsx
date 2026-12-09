@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { api, type AdditionalServiceDto, type ClientServicesDto } from '@/lib/api';
@@ -99,5 +99,55 @@ describe('ClientServicesField chips', () => {
     await waitFor(() => expect(chipText('test')).toBe('test · $20.00'));
     // Priced nowhere: name only — never $0.00 or NaN.
     expect(chipText('Old charge')).toBe('Old charge · no longer offered');
+  });
+
+  it("follows the order's service level, with no stale price from the last level", async () => {
+    let resolveL2!: (v: ClientServicesDto) => void;
+    const atRate = (rate: number): ClientServicesDto => ({
+      ...THEIRS,
+      services: [{ id: 's-tail', name: 'Tailgate', rate, override: true }],
+    });
+    spies.push(vi.spyOn(api, 'listAdditionalServices').mockResolvedValue(CATALOGUE));
+    const theirsSpy = vi
+      .spyOn(api, 'listClientServices')
+      .mockImplementation((_clientId, level) =>
+        level === 'L2'
+          ? new Promise<ClientServicesDto>((r) => {
+              resolveL2 = r;
+            })
+          : Promise.resolve(atRate(35)),
+      );
+    spies.push(theirsSpy);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const field = (level: string) => (
+      <QueryClientProvider client={qc}>
+        <ClientServicesField clientId="c1" serviceLevelId={level} value={['s-tail']} onChange={() => {}} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(field('L1'));
+
+    await waitFor(() => expect(chipText('Tailgate')).toBe('Tailgate · $35.00'));
+    expect(theirsSpy).toHaveBeenCalledWith('c1', 'L1');
+
+    rerender(field('L2'));
+    await waitFor(() => expect(theirsSpy).toHaveBeenCalledWith('c1', 'L2'));
+    // L1's price must not linger while L2's loads.
+    expect(chipText('Tailgate')).toBe('Tailgate');
+
+    await act(async () => resolveL2(atRate(40)));
+    await waitFor(() => expect(chipText('Tailgate')).toBe('Tailgate · $40.00'));
+  });
+
+  it('asks for a service level, rather than calling the card empty, until one is picked', async () => {
+    spies.push(vi.spyOn(api, 'listAdditionalServices').mockResolvedValue(CATALOGUE));
+    // With no level the server prices nothing from the card.
+    spies.push(vi.spyOn(api, 'listClientServices').mockResolvedValue({ ...THEIRS, services: [] }));
+
+    renderField([], 'c1');
+    fireEvent.click(screen.getByRole('button', { name: /select services/i }));
+
+    expect(await screen.findByText('Pick a service level to see their prices.')).toBeTruthy();
+    expect(screen.queryByText('No charges are priced on their card.')).toBeNull();
   });
 });

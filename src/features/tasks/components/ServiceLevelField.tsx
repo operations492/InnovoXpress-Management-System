@@ -36,9 +36,9 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  // Same key as the additional-services dropdown, so they share one request.
+  // Asked without a level, because this only needs the card and the levels it prices.
   const card = useQuery({
-    queryKey: ['clientServices', clientId],
+    queryKey: ['clientServices', clientId, null],
     queryFn: () => api.listClientServices(clientId as string),
     enabled: Boolean(clientId),
   });

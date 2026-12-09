@@ -27,6 +27,9 @@ import {
  *    at their price — and the standard list underneath, minus anything already
  *    in theirs, so nothing appears twice.
  *
+ * Card prices are per service level, so their list follows the order's level
+ * and shows only the standard list until a level is picked.
+ *
  * A charge with no price anywhere (no standard price and not on the customer's
  * card) is never offered: ticking it could only ever bill $0.00.
  *
@@ -42,6 +45,8 @@ import {
 export interface ClientServicesFieldProps {
   /** Null when no customer is picked; the standard list is offered instead. */
   clientId: string | null;
+  /** The order's service level; card prices are per level, so none means none. */
+  serviceLevelId?: string | null;
   value: string[];
   onChange: (next: string[]) => void;
   disabled?: boolean;
@@ -61,6 +66,7 @@ const THEIR_PRICE: ServicePickerTag = { text: 'their price', tone: 'card' };
 
 export function ClientServicesField({
   clientId,
+  serviceLevelId,
   value,
   onChange,
   disabled,
@@ -76,8 +82,8 @@ export function ClientServicesField({
   });
 
   const theirs = useQuery({
-    queryKey: ['clientServices', clientId],
-    queryFn: () => api.listClientServices(clientId as string),
+    queryKey: ['clientServices', clientId, serviceLevelId ?? null],
+    queryFn: () => api.listClientServices(clientId as string, serviceLevelId ?? null),
     enabled: Boolean(clientId),
   });
 
@@ -200,7 +206,11 @@ export function ClientServicesField({
                     <ServicePickerWarning>{theirs.data.problem}</ServicePickerWarning>
                   ) : theirRows.filter(match).length === 0 ? (
                     <ServicePickerEmpty>
-                      {q ? 'Nothing matches.' : 'No charges are priced on their card.'}
+                      {!serviceLevelId
+                        ? 'Pick a service level to see their prices.'
+                        : q
+                          ? 'Nothing matches.'
+                          : 'No charges are priced on their card.'}
                     </ServicePickerEmpty>
                   ) : (
                     theirRows.filter(match).map(option)

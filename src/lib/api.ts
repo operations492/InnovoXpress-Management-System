@@ -947,8 +947,11 @@ export const api = {
    * The accessorials this customer can be charged, for the order form.
    * AFTER_HOURS charges are excluded server-side: the system decides those.
    */
-  listClientServices: (clientId: string) =>
-    get<ClientServicesDto>(`/api/consignments/services/${clientId}`),
+  listClientServices: (clientId: string, serviceLevelId?: string | null) =>
+    get<ClientServicesDto>(
+      `/api/consignments/services/${clientId}` +
+        (serviceLevelId ? `?serviceLevelId=${encodeURIComponent(serviceLevelId)}` : ''),
+    ),
 
   /* ----------------------------------------------------------- invoices */
 

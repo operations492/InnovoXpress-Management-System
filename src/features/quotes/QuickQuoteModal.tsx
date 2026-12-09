@@ -437,6 +437,7 @@ export function QuickQuoteModal({ open, onClose, onCreateOrder, initialQuoteId =
               </Labeled>
               <ClientServicesField
                 clientId={clientId}
+                serviceLevelId={left.serviceLevelId || null}
                 value={left.additionalServiceIds}
                 onChange={set('additionalServiceIds')}
               />
