@@ -1,30 +1,79 @@
 /**
- * Finance → Rate Cards. One customer's price book over one zone list, for one
- * window of dates.
+ * Finance → Rate Cards. A price book over one zone list, for one window of
+ * dates, shared by any number of customers.
  *
- * Creating a card fixes the customer and the zone list: every route priced
- * inside it points into that list, so switching the list later would leave the
- * prices pointing at a map that no longer exists. The API refuses it once the
- * card prices anything, and this screen does not offer it at all.
+ * A card is created with just a title and its dates; customers and the zone
+ * list may follow. Customers are attached and detached from the panel, one at a
+ * time, and a customer may hold only one active card for any date — the panel
+ * says so before asking the server, and shows the server's own refusal if it
+ * comes back anyway.
+ *
+ * The zone list stays changeable (and clearable) only while the card prices
+ * nothing: every route priced inside it points into that list, so switching
+ * the list later would leave the prices pointing at a map that no longer
+ * exists. The API refuses it once the card prices anything, and this screen
+ * greys the control out first.
+ *
+ * The Generic card is just a rate card, priced for every customer without a
+ * matching card of their own. It has no customer list and cannot be deleted —
+ * only deactivated.
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Icon, Input, Modal, Select, Switch, Textarea } from '@/ui';
+import { Badge, Button, Icon, IconButton, Input, Modal, Select, Switch, Textarea } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type RateCardDto } from '@/lib/api';
 import { businessTodayISO, zonedParts } from '@/domain/businessTime';
+import { useAuth } from '@/state/AuthProvider';
+import { CustomerPicker, type PickedCustomer } from '@/features/quotes/components/CustomerPicker';
 
 // On phones the date column narrows and its two dates stack, so the name and
 // customer keep enough room to be read at 360px.
 const GRID = 'grid grid-cols-[1fr_1fr_96px] gap-2 sm:grid-cols-[1fr_1fr_170px]';
+
+const RATE_CARDS_KEY = ['rateCards'] as const;
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : 'Unknown error';
 }
 
 const day = (iso: string) => iso.slice(0, 10);
+
+/** "Acme, Bolt" — or a dash for a card nobody is on yet. */
+function customerNames(card: RateCardDto): string {
+  return card.clients.length > 0 ? card.clients.map((c) => c.name).join(', ') : '—';
+}
+
+/**
+ * Another active card already carrying this customer over any of this card's
+ * dates — the clash the server would answer with a 409. Dates are inclusive
+ * `YYYY-MM-DD` strings, so they compare as text.
+ *
+ * Only an active card can clash (the server checks only then), so a customer
+ * may be put on an inactive draft card beside their current one. The earliest
+ * clash is named, as the server's message names it.
+ */
+function overlappingCard(
+  cards: RateCardDto[],
+  card: RateCardDto,
+  clientId: string,
+): RateCardDto | undefined {
+  if (!card.active) return undefined;
+  const from = day(card.validFrom);
+  const to = day(card.validTo);
+  return cards
+    .filter(
+      (o) =>
+        o.id !== card.id &&
+        o.active &&
+        o.clients.some((c) => c.id === clientId) &&
+        day(o.validFrom) <= to &&
+        from <= day(o.validTo),
+    )
+    .sort((a, b) => a.validFrom.localeCompare(b.validFrom) || a.name.localeCompare(b.name))[0];
+}
 
 export function RateCardsPage() {
   const { flash } = useToast();
@@ -33,6 +82,7 @@ export function RateCardsPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [draft, setDraft] = useState({
     name: '',
     clientId: '',
@@ -42,7 +92,7 @@ export function RateCardsPage() {
   });
 
   const cards = useQuery({
-    queryKey: ['rateCards'],
+    queryKey: RATE_CARDS_KEY,
     queryFn: () => api.listRateCards({ includeInactive: true }),
   });
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => api.listClients() });
@@ -51,25 +101,28 @@ export function RateCardsPage() {
   const rows = cards.data ?? [];
   const selected = rows.find((c) => c.id === selectedId) ?? null;
 
-  const done = () => qc.invalidateQueries({ queryKey: ['rateCards'] });
+  const done = () => qc.invalidateQueries({ queryKey: RATE_CARDS_KEY });
 
   const create = useMutation({
     mutationFn: () =>
       api.createRateCard({
         name: draft.name.trim(),
-        clientId: draft.clientId,
-        zoneListId: draft.zoneListId,
         validFrom: draft.validFrom,
         validTo: draft.validTo,
+        // Both optional: a card can be made first and filled in from its panel.
+        ...(draft.clientId ? { clientIds: [draft.clientId] } : {}),
+        ...(draft.zoneListId ? { zoneListId: draft.zoneListId } : {}),
       }),
     onSuccess: (card) => {
       setSelectedId(card.id);
       setCreating(false);
+      setCreateError(null);
       flash(`${card.name} created`);
       void done();
     },
-    // An overlapping card for the same customer comes back as a readable 409.
-    onError: (e) => flash(reason(e)),
+    // A customer who already has an active card for these dates comes back as a
+    // readable 409; it stays in the window beside the fields it is about.
+    onError: (e) => setCreateError(reason(e)),
   });
 
   const remove = useMutation({
@@ -82,8 +135,14 @@ export function RateCardsPage() {
     onError: (e) => flash(`Could not delete: ${reason(e)}`),
   });
 
-  const readyToCreate =
-    draft.name.trim() && draft.clientId && draft.zoneListId && draft.validFrom && draft.validTo;
+  const datesValid = Boolean(draft.validFrom && draft.validTo && draft.validFrom <= draft.validTo);
+  const datesReversed = Boolean(draft.validFrom && draft.validTo && draft.validFrom > draft.validTo);
+  const readyToCreate = Boolean(draft.name.trim()) && datesValid;
+
+  const closeCreate = () => {
+    setCreating(false);
+    setCreateError(null);
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -104,7 +163,10 @@ export function RateCardsPage() {
           variant="primary"
           size="sm"
           leadingIcon={<Icon name="plus" size={15} />}
-          onClick={() => setCreating(true)}
+          onClick={() => {
+            setCreateError(null);
+            setCreating(true);
+          }}
         >
           New rate card
         </Button>
@@ -160,9 +222,16 @@ export function RateCardsPage() {
                     >
                       {c.name}
                     </span>
-                    <span className="pointer-events-none z-10 truncate text-sm text-muted-foreground">
-                      {c.client.name}
-                    </span>
+                    {c.isGeneric ? (
+                      <span className="pointer-events-none z-10 flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+                        <span className="min-w-0 truncate">All customers without a matching card</span>
+                        <Badge tone="info">Generic</Badge>
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none z-10 truncate text-sm text-muted-foreground">
+                        {customerNames(c)}
+                      </span>
+                    )}
                     <span className="pointer-events-none z-10 text-right font-mono text-[11px] text-muted-foreground">
                       {day(c.validFrom)} → {day(c.validTo)}
                     </span>
@@ -178,6 +247,7 @@ export function RateCardsPage() {
             <RateCardPanel
               key={selected?.id ?? 'empty'}
               card={selected}
+              cards={rows}
               busy={remove.isPending}
               onOpen={() => selected && navigate(`/finance/rate-cards/${selected.id}`)}
               onTest={() => selected && navigate(`/finance/rate-cards/${selected.id}/test`)}
@@ -193,12 +263,12 @@ export function RateCardsPage() {
 
       <Modal
         open={creating}
-        onClose={() => setCreating(false)}
+        onClose={closeCreate}
         title="New rate card"
         width={440}
         footer={
           <>
-            <Button variant="utility" size="sm" onClick={() => setCreating(false)}>
+            <Button variant="utility" size="sm" onClick={closeCreate}>
               Cancel
             </Button>
             <Button
@@ -226,11 +296,9 @@ export function RateCardsPage() {
           </label>
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Customer<span className="text-primary"> *</span>
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Customer (optional)</span>
             <Select
-              placeholder="Select a customer"
+              placeholder="No customer"
               options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
               value={draft.clientId}
               onChange={(e) => setDraft({ ...draft, clientId: e.target.value })}
@@ -238,11 +306,9 @@ export function RateCardsPage() {
           </label>
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Zone listing<span className="text-primary"> *</span>
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Zone listing (optional)</span>
             <Select
-              placeholder="Select a zone list"
+              placeholder="No zone list yet"
               options={(zoneLists.data ?? []).map((z) => ({ value: z.id, label: z.name }))}
               value={draft.zoneListId}
               onChange={(e) => setDraft({ ...draft, zoneListId: e.target.value })}
@@ -251,7 +317,9 @@ export function RateCardsPage() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Effective</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                Effective<span className="text-primary"> *</span>
+              </span>
               <Input
                 type="date"
                 value={draft.validFrom}
@@ -259,7 +327,9 @@ export function RateCardsPage() {
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Expires</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                Expires<span className="text-primary"> *</span>
+              </span>
               <Input
                 type="date"
                 value={draft.validTo}
@@ -268,10 +338,21 @@ export function RateCardsPage() {
             </label>
           </div>
 
+          {datesReversed && (
+            <p className="text-xs text-destructive">Expires must be on or after Effective.</p>
+          )}
+
           <p className="text-xs text-muted-foreground">
-            The customer and zone list are fixed once routes are priced. Two active cards for one
-            customer cannot overlap in time.
+            Only a title and dates are needed. Customers can be added from the card afterwards, and
+            a customer can hold only one active card for any date. Pick a zone list before pricing
+            routes — it is fixed once routes are priced.
           </p>
+
+          {createError && (
+            <p role="alert" className="text-sm text-destructive">
+              {createError}
+            </p>
+          )}
         </div>
       </Modal>
     </div>
@@ -280,6 +361,8 @@ export function RateCardsPage() {
 
 interface RateCardPanelProps {
   card: RateCardDto | null;
+  /** Every card on the page, for the overlap check before attaching a customer. */
+  cards: RateCardDto[];
   busy: boolean;
   onOpen: () => void;
   onTest: () => void;
@@ -287,16 +370,21 @@ interface RateCardPanelProps {
   onDelete: () => void;
 }
 
-function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCardPanelProps) {
+function RateCardPanel({ card, cards, busy, onOpen, onTest, onSaved, onDelete }: RateCardPanelProps) {
   const { flash } = useToast();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const qc = useQueryClient();
   const [name, setName] = useState(card?.name ?? '');
   const [memo, setMemo] = useState(card?.memo ?? '');
   const [active, setActive] = useState(card?.active ?? true);
   const [validFrom, setValidFrom] = useState(card ? day(card.validFrom) : '');
   const [validTo, setValidTo] = useState(card ? day(card.validTo) : '');
-  const [zoneListId, setZoneListId] = useState(card?.zoneList.id ?? '');
+  const [zoneListId, setZoneListId] = useState(card?.zoneList?.id ?? '');
   const [levyPct, setLevyPct] = useState(String(card?.levyPct ?? 0));
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /** Why the last add or remove did not happen — shown under the list, not only as a toast. */
+  const [customerError, setCustomerError] = useState<string | null>(null);
 
   // Same query key as the page above, so this costs no extra request.
   const zoneLists = useQuery({ queryKey: ['zoneLists'], queryFn: () => api.listZoneLists() });
@@ -309,12 +397,43 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
         active,
         validFrom,
         validTo,
-        zoneListId,
+        zoneListId: zoneListId || null,
         levyPct: Number(levyPct) || 0,
       }),
     onSuccess: onSaved,
     onError: (e) => flash(reason(e)),
   });
+
+  /** The server answers with the whole card: show it at once, then refetch the list. */
+  const applyCard = (updated: RateCardDto) => {
+    qc.setQueryData<RateCardDto[]>(RATE_CARDS_KEY, (old) =>
+      old?.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)),
+    );
+    void qc.invalidateQueries({ queryKey: RATE_CARDS_KEY });
+  };
+
+  const addClient = useMutation({
+    mutationFn: (c: PickedCustomer) => api.addRateCardClient(card?.id ?? '', c.id),
+    onSuccess: (updated, c) => {
+      setCustomerError(null);
+      applyCard(updated);
+      flash(`${c.name} added to ${updated.name}`);
+    },
+    // A 409 (overlapping card) or 400 says exactly what is wrong; keep it in view.
+    onError: (e) => setCustomerError(reason(e)),
+  });
+
+  const removeClient = useMutation({
+    mutationFn: (c: { id: string; name: string }) => api.removeRateCardClient(card?.id ?? '', c.id),
+    onSuccess: (updated, c) => {
+      setCustomerError(null);
+      applyCard(updated);
+      flash(`${c.name} removed from ${updated.name}`);
+    },
+    onError: (e) => setCustomerError(reason(e)),
+  });
+
+  const customersBusy = addClient.isPending || removeClient.isPending;
 
   if (!card) {
     return (
@@ -329,6 +448,24 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
     );
   }
 
+  const pickCustomer = (c: PickedCustomer) => {
+    if (customersBusy) return;
+    setCustomerError(null);
+    if (card.clients.some((x) => x.id === c.id)) {
+      setCustomerError(`${c.name} is already on this rate card.`);
+      return;
+    }
+    // Said here, before the server is asked, so the operator sees which card is in the way.
+    const clash = overlappingCard(cards, card, c.id);
+    if (clash) {
+      setCustomerError(
+        `${c.name} already has an active rate card for these dates: ${clash.name} (${day(clash.validFrom)} – ${day(clash.validTo)}).`,
+      );
+      return;
+    }
+    addClient.mutate(c);
+  };
+
   /*
    * Every stored route points into the old list, so the backend refuses the swap
    * once anything is priced. Greying the box out says that before the 409 does.
@@ -338,7 +475,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
   const zoneOptions = (zoneLists.data ?? []).map((z) => ({ value: z.id, label: z.name }));
   // A card may sit on a retired list, which the dropdown above does not list.
   // Keep it as an option so saving the card cannot quietly drop it.
-  if (!zoneOptions.some((o) => o.value === card.zoneList.id)) {
+  if (card.zoneList && !zoneOptions.some((o) => o.value === card.zoneList?.id)) {
     zoneOptions.unshift({ value: card.zoneList.id, label: card.zoneList.name });
   }
 
@@ -351,6 +488,7 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
         <h2 className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight text-foreground">
           {name.trim() || 'Untitled card'}
         </h2>
+        {card.isGeneric && <Badge tone="info">Generic</Badge>}
         <span
           className={cn(
             'font-mono text-[10px] uppercase tracking-wide',
@@ -368,17 +506,71 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </label>
 
-          <div className="rounded-md border border-border bg-muted/40 px-3 py-2.5">
-            <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-              Customer
-            </p>
-            <p className="text-sm text-foreground">{card.client.name}</p>
-          </div>
+          {card.isGeneric ? (
+            <div className="rounded-md border border-border bg-muted/40 px-3 py-2.5">
+              <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                Customers
+              </p>
+              <p className="text-sm text-foreground">
+                Applies to every customer without a matching rate card.
+              </p>
+            </div>
+          ) : (
+            <section className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-3 py-2.5">
+              <h3 className="font-mono text-[10px] font-normal uppercase tracking-wide text-muted-foreground">
+                Customers assigned to rate card
+              </h3>
+
+              {card.clients.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No customers yet.</p>
+              ) : (
+                <ul className="flex flex-col divide-y divide-border/60">
+                  {card.clients.map((c) => (
+                    <li key={c.id} className="flex min-h-8 items-center gap-2 py-1">
+                      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{c.name}</span>
+                      {c.code && (
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          {c.code}
+                        </span>
+                      )}
+                      {isAdmin && (
+                        <IconButton
+                          size="sm"
+                          aria-label={`Remove ${c.name}`}
+                          title={`Remove ${c.name}`}
+                          disabled={customersBusy}
+                          onClick={() => {
+                            setCustomerError(null);
+                            removeClient.mutate(c);
+                          }}
+                        >
+                          <Icon name="x" size={14} />
+                        </IconButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {isAdmin && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">Add a customer</span>
+                  <CustomerPicker value={null} onChange={pickCustomer} allowCreate={false} />
+                </div>
+              )}
+
+              {customerError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {customerError}
+                </p>
+              )}
+            </section>
+          )}
 
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">Zone listing</span>
             <Select
-              placeholder="Select a zone list"
+              placeholder="No zone list"
               options={zoneOptions}
               value={zoneListId}
               disabled={locked}
@@ -387,7 +579,9 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
             <span className="text-xs text-muted-foreground">
               {locked
                 ? 'Clear the priced routes before moving this card to another zone listing.'
-                : 'The zones this card prices between.'}
+                : zoneListId
+                  ? 'The zones this card prices between.'
+                  : 'Choose a zone list before pricing routes.'}
             </span>
           </label>
 
@@ -460,26 +654,28 @@ function RateCardPanel({ card, busy, onOpen, onTest, onSaved, onDelete }: RateCa
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-3 py-3 sm:px-4">
-        {confirmingDelete ? (
-          <>
-            <span className="text-xs text-muted-foreground">Delete this card?</span>
-            <Button variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)}>
-              Keep
-            </Button>
-            <Button variant="danger" size="sm" disabled={busy} onClick={onDelete}>
+        {/* The Generic card is never deleted, only deactivated with the switch above. */}
+        {!card.isGeneric &&
+          (confirmingDelete ? (
+            <>
+              <span className="text-xs text-muted-foreground">Delete this card?</span>
+              <Button variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)}>
+                Keep
+              </Button>
+              <Button variant="danger" size="sm" disabled={busy} onClick={onDelete}>
+                Delete
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<Icon name="trash" size={14} />}
+              onClick={() => setConfirmingDelete(true)}
+            >
               Delete
             </Button>
-          </>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={<Icon name="trash" size={14} />}
-            onClick={() => setConfirmingDelete(true)}
-          >
-            Delete
-          </Button>
-        )}
+          ))}
         <div className="flex-1" />
         <Button
           variant="primary"

@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Icon, type IconName } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/state/AuthProvider';
@@ -8,6 +8,7 @@ import { Chip, CountChip } from './invoice-panel/invoiceUi';
 import { PriceTab } from './invoice-panel/PriceTab';
 import { JobDetailsTab } from './invoice-panel/JobDetailsTab';
 import { PriceHistoryTab } from './invoice-panel/PriceHistoryTab';
+import { RateCardDialog } from './rateCard/RateCardDialog';
 
 /*
  * One job on an invoice, as the right-hand pane.
@@ -67,8 +68,20 @@ export function InvoicePricePanel({
 }: InvoicePricePanelProps) {
   const { user } = useAuth();
   const uid = useId();
+  const qc = useQueryClient();
   // Kept across jobs, so someone checking one tab on job after job stays on it.
   const [tab, setTab] = useState<TabId>('price');
+  const [cardOpen, setCardOpen] = useState(false);
+
+  /*
+   * The card may have been edited in the dialog. Whether that moved it away
+   * from what priced this job (`cardChanged`) is the server's to say, so the
+   * invoice is read again rather than guessed at here.
+   */
+  const closeCard = () => {
+    setCardOpen(false);
+    void qc.invalidateQueries({ queryKey: ['invoice', invoiceId] });
+  };
 
   const quoted = line.priceSource === 'QUOTE';
   const quoteLabel = line.quote
@@ -158,7 +171,21 @@ export function InvoicePricePanel({
             <span className="truncate font-mono text-[16px] font-semibold text-foreground">
               {line.consignment.orderNo}
             </span>
-            {line.rateCardId === null && (
+            {line.rateCard ? (
+              // The card that priced the job, by name (Generic included), and
+              // the way into it. Shrinks to an ellipsis in a narrow pane.
+              <button
+                type="button"
+                title="Open this rate card"
+                onClick={() => setCardOpen(true)}
+                className="min-w-0 max-w-full rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <Chip tone="level" className="min-w-0 max-w-full cursor-pointer hover:brightness-95">
+                  <Icon name="receipt" size={12} className="shrink-0" />
+                  <span className="truncate">{`Rate card: ${line.rateCard.name}`}</span>
+                </Chip>
+              </button>
+            ) : (
               <Chip
                 tone="amber"
                 title={
@@ -205,6 +232,18 @@ export function InvoicePricePanel({
           {' · '}
           {line.consignment.receiver.city}
         </p>
+
+        {/* Said, never acted on: keeping the price already charged is as
+            valid a choice as repricing, so Reprice stays the user's call. */}
+        {line.cardChanged && (
+          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+            <Icon name="refresh" size={13} className="mt-px shrink-0" />
+            <span>
+              The rate card changed after this job was priced. Reprice to use the new prices, or
+              keep the current price.
+            </span>
+          </p>
+        )}
 
         {(quoted || canPick) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -285,6 +324,7 @@ export function InvoicePricePanel({
             (Tailwind's preflight makes [hidden] beat the flex below). */}
         <div className="flex min-h-0 flex-1 flex-col" hidden={active !== 'price'}>
           <PriceTab
+            invoiceId={invoiceId}
             line={line}
             editable={editable}
             busy={busy}
@@ -302,6 +342,10 @@ export function InvoicePricePanel({
           />
         )}
       </div>
+
+      {cardOpen && line.rateCard && (
+        <RateCardDialog key={line.rateCard.id} cardId={line.rateCard.id} onClose={closeCard} />
+      )}
     </div>
   );
 }

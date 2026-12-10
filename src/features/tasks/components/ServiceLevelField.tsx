@@ -36,9 +36,9 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  // Same key as the additional-services dropdown, so they share one request.
+  // Asked without a level, because this only needs the card and the levels it prices.
   const card = useQuery({
-    queryKey: ['clientServices', clientId],
+    queryKey: ['clientServices', clientId, null],
     queryFn: () => api.listClientServices(clientId as string),
     enabled: Boolean(clientId),
   });
@@ -177,7 +177,14 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
           Not on this customer&apos;s rate card — the job won&apos;t price until the card covers it.
         </span>
       )}
-      {onCard && <span className="text-[11px] text-emerald-700">On this customer&apos;s rate card.</span>}
+      {/* Named, because the card in force may be the Generic one rather than the customer's own. */}
+      {onCard && (
+        <span className="text-[11px] text-emerald-700">
+          {card.data?.rateCard
+            ? `On rate card: ${card.data.rateCard.name}`
+            : 'On this customer’s rate card.'}
+        </span>
+      )}
     </div>
   );
 }

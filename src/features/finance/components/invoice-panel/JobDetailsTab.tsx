@@ -155,6 +155,23 @@ export function JobDetailsTab({ line }: JobDetailsTabProps) {
                 minutes={line.deliveryWaitMinutes}
               />
             </tbody>
+            {/* Waiting is charged on the whole job: the two stops are added,
+                and the free minutes come off that sum once, not per stop. */}
+            <tfoot>
+              <WaitSumRow
+                label="Total"
+                note="Pickup + delivery"
+                minutes={line.waitMinutes}
+                strong
+              />
+              <WaitSumRow label="Free" note="Taken off once per job" minutes={line.freeWaitMinutes} />
+              <WaitSumRow
+                label="Charged"
+                note="Total less free minutes"
+                minutes={line.chargedWaitMinutes}
+                strong
+              />
+            </tfoot>
           </table>
         </section>
 
@@ -332,6 +349,29 @@ function WaitRow({
       <td className={T_TD}>{stop}</td>
       <td className={cn(T_TD, 'font-mono')}>{span}</td>
       <td className={cn(T_TD, NUM, 'text-right')}>{minutes ?? <Dash />}</td>
+    </tr>
+  );
+}
+
+/** One of the job-wide wait figures under the stops: total, free or charged. */
+function WaitSumRow({
+  label,
+  note,
+  minutes,
+  strong = false,
+}: {
+  label: string;
+  note: string;
+  minutes: number | null;
+  strong?: boolean;
+}) {
+  return (
+    <tr>
+      <td className={cn(T_TD, strong && 'font-semibold text-foreground')}>{label}</td>
+      <td className={cn(T_TD, 'text-[12px] text-muted-foreground')}>{note}</td>
+      <td className={cn(T_TD, NUM, 'text-right', strong && 'font-semibold')}>
+        {minutes ?? <Dash />}
+      </td>
     </tr>
   );
 }

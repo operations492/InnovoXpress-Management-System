@@ -947,8 +947,11 @@ export const api = {
    * The accessorials this customer can be charged, for the order form.
    * AFTER_HOURS charges are excluded server-side: the system decides those.
    */
-  listClientServices: (clientId: string) =>
-    get<ClientServicesDto>(`/api/consignments/services/${clientId}`),
+  listClientServices: (clientId: string, serviceLevelId?: string | null) =>
+    get<ClientServicesDto>(
+      `/api/consignments/services/${clientId}` +
+        (serviceLevelId ? `?serviceLevelId=${encodeURIComponent(serviceLevelId)}` : ''),
+    ),
 
   /* ----------------------------------------------------------- invoices */
 
@@ -1013,6 +1016,11 @@ export const api = {
     patch<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}`, body),
   repriceInvoiceLine: (id: string, lineId: string) =>
     post<InvoiceDetailDto>(`/api/invoices/${id}/lines/${lineId}/reprice`),
+  /** The additional services that could be charged on this line, each with the price it would take. */
+  listInvoiceLineServiceOptions: (invoiceId: string, lineId: string) =>
+    get<InvoiceLineServiceOptionsDto>(
+      `/api/invoices/${invoiceId}/lines/${lineId}/service-options`,
+    ),
 
   invoicePdf: (id: string) => getBlob(`/api/invoices/${id}/invoice.pdf`),
 
@@ -1030,7 +1038,17 @@ export const api = {
   createRateCard: (body: CreateRateCardPayload) => post<RateCardDto>('/api/rate-cards', body),
   updateRateCard: (id: string, body: UpdateRateCardPayload) =>
     patch<RateCardDto>(`/api/rate-cards/${id}`, body),
+  /** 409 for the Generic card: it can only be deactivated. */
   deleteRateCard: (id: string) => del<void>(`/api/rate-cards/${id}`),
+  /**
+   * Admin. 409 when the customer already has an active card overlapping these
+   * dates (the message names it); 400 for the Generic card.
+   */
+  addRateCardClient: (cardId: string, clientId: string) =>
+    post<RateCardDto>(`/api/rate-cards/${cardId}/clients`, { clientId }),
+  /** Admin. */
+  removeRateCardClient: (cardId: string, clientId: string) =>
+    del<RateCardDto>(`/api/rate-cards/${cardId}/clients/${clientId}`),
   /** A dry run. Reads only — nothing is stored, nothing is reserved. */
   quoteRateCard: (id: string, body: QuotePayload) =>
     post<RateCardQuoteDto>(`/api/rate-cards/${id}/quote`, body),
@@ -1725,6 +1743,47 @@ export interface InvoicedPartyDto {
   postcode: string | null;
 }
 
+/** The rate card that priced an invoice line or candidate job. */
+export interface InvoiceRateCardRefDto {
+  id: string;
+  name: string;
+  isGeneric: boolean;
+}
+
+/** The distance and waiting terms one side (card or quote) of a line was priced on. */
+export interface RateTermsDto {
+  freeKm: number | null;
+  ratePerKm: number | null;
+  freeWaitMinutes: number | null;
+  waitRatePerMinute: number | null;
+}
+
+/**
+ * Retyped terms for one side of a line; all four are required. Bounds: freeKm
+ * 0–10000, ratePerKm 0–1000, freeWaitMinutes an integer 0–1440,
+ * waitRatePerMinute 0–100.
+ */
+export interface RateTermsInput {
+  freeKm: number;
+  ratePerKm: number;
+  freeWaitMinutes: number;
+  waitRatePerMinute: number;
+}
+
+/** What an invoice line's additional services could be charged at. */
+export interface InvoiceLineServiceOptionsDto {
+  rateCard: InvoiceRateCardRefDto | null;
+  services: Array<{
+    id: string;
+    name: string;
+    rate: number;
+    /** Where the rate comes from: this card, the Generic card, or the standard price. */
+    source: 'CARD' | 'GENERIC' | 'STANDARD';
+    /** Already ticked on the job. */
+    onJob: boolean;
+  }>;
+}
+
 export interface InvoiceLineDto {
   id: string;
   consignment: {
@@ -1744,6 +1803,12 @@ export interface InvoiceLineDto {
     serviceLevel: { id: string; name: string } | null;
   };
   rateCardId: string | null;
+  /** The card that priced this line (may be the Generic card), or null when none did. */
+  rateCard: InvoiceRateCardRefDto | null;
+  /** True when the card that would price this job today differs from the one on the line. */
+  cardChanged: boolean;
+  /** The distance and waiting terms each side was priced on; `quote` only on quoted jobs. */
+  rateTerms: { card: RateTermsDto | null; quote: RateTermsDto | null };
   levyPct: number;
   /** The tax rate this line is charged at: typed for it, else the invoice's. */
   taxPct: number;
@@ -1868,6 +1933,8 @@ export interface InvoiceableJobDto {
   problem: string | null;
   /** Null with `ok: true` means no rate card: it goes on at $0, priced by hand. */
   rateCardId: string | null;
+  /** The card that priced this job (may be the Generic card), or null when none did. */
+  rateCard: InvoiceRateCardRefDto | null;
   clientReference: string | null;
   deliveredAt: string | null;
   senderName: string;
@@ -1964,6 +2031,12 @@ export interface EditInvoiceLinePayload {
   levyPct?: number;
   /** This line's tax rate; Reprice puts the invoice's back. */
   taxPct?: number;
+  /**
+   * Retyped distance/waiting terms, per side, all four numbers together. The
+   * server recomputes that side's Distance and Waiting from them (terms win over
+   * `distanceAmount` / `waitingAmount` in the same body); Reprice resets them.
+   */
+  rateTerms?: { card?: RateTermsInput; quote?: RateTermsInput };
 }
 
 export interface UseCardPricesDto {
@@ -1977,8 +2050,13 @@ export interface UseCardPricesDto {
 export interface RateCardDto {
   id: string;
   name: string;
-  client: { id: string; name: string; code: string };
-  zoneList: { id: string; name: string };
+  /** Every customer this card prices. Always empty on the Generic card. */
+  clients: Array<{ id: string; name: string; code: string }>;
+  /** Null until a zone list is chosen; rates cannot be written before then. */
+  zoneList: { id: string; name: string } | null;
+  /** The one fallback card. It has no customers and cannot be deleted. */
+  isGeneric: boolean;
+  revision: number;
   /** ISO dates. Two active cards for one customer may not overlap. */
   validFrom: string;
   validTo: string;
@@ -2035,8 +2113,10 @@ export interface RateCardQuoteDto {
   card: {
     id: string;
     name: string;
-    client: { id: string; name: string; code: string };
-    zoneList: { id: string; name: string };
+    /** Every customer the card prices for; empty for the Generic card. */
+    clients: Array<{ id: string; name: string; code: string }>;
+    /** Null for a card created without a zone list. */
+    zoneList: { id: string; name: string } | null;
     validFrom: string;
     validTo: string;
     active: boolean;
@@ -2071,8 +2151,8 @@ export interface RateCardDetailDto extends RateCardDto {
 
 export interface CreateRateCardPayload {
   name: string;
-  clientId: string;
-  zoneListId: string;
+  clientIds?: string[];
+  zoneListId?: string | null;
   validFrom: string;
   validTo: string;
   memo?: string;
@@ -2082,7 +2162,7 @@ export interface CreateRateCardPayload {
 export interface UpdateRateCardPayload {
   name?: string;
   /** Only while the card prices nothing — every stored route points into the old list. */
-  zoneListId?: string;
+  zoneListId?: string | null;
   validFrom?: string;
   validTo?: string;
   memo?: string | null;

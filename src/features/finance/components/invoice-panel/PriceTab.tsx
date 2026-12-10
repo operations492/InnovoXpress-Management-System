@@ -1,11 +1,27 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Icon, IconButton, Input } from '@/ui';
+import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import type {
-  EditInvoiceLinePayload,
-  InvoiceLineDto,
-  InvoicePriceLineDto,
-  PriceLineKindDto,
+import {
+  ServicePickerContent,
+  ServicePickerEmpty,
+  ServicePickerHeading,
+  ServicePickerRow,
+  ServicePickerStatus,
+  ServicePickerTrigger,
+  ServicePickerWarning,
+  type ServicePickerTag,
+} from '@/features/tasks/components/ServicePickerPanel';
+import {
+  api,
+  type EditInvoiceLinePayload,
+  type InvoiceLineDto,
+  type InvoiceLineServiceOptionsDto,
+  type InvoicePriceLineDto,
+  type PriceLineKindDto,
+  type RateTermsDto,
+  type RateTermsInput,
 } from '@/lib/api';
 import { Chip, NUM, T_TH } from './invoiceUi';
 
@@ -22,10 +38,17 @@ import { Chip, NUM, T_TH } from './invoiceUi';
  * AMOUNTS are never typed — they are percentages of the rows above them, so only
  * the rate can change and the server works the amount out. While drafts are
  * open the table previews that same arithmetic, so the total moves as you type.
+ *
+ * Distance and Waiting also carry their terms — the free allowance and the
+ * price per unit — for each side shown. Typing a term sends that side's four
+ * terms together and the server works both rows out again from them; a row
+ * charged from that side follows, so its amount is shown worked out rather than
+ * typed while the terms are open.
  */
 
 type Side = 'CARD' | 'QUOTE';
 type CarriageKind = 'BASE' | 'DISTANCE' | 'WAITING';
+type TermField = keyof RateTermsInput;
 
 const CARRIAGE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING'];
 
@@ -47,6 +70,27 @@ const TYPEABLE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING', 'SERVICE'];
 
 /** The largest amount one row may be set to. */
 const MAX_AMOUNT = 9_999_999;
+/** The most hand-added lines one job may carry — the edit endpoint refuses a longer list. */
+const MAX_MANUAL = 20;
+
+const SIDES: Side[] = ['CARD', 'QUOTE'];
+const SIDE_NAME: Record<Side, string> = { CARD: 'Rate card', QUOTE: 'Quoted' };
+const SIDE_KEY: Record<Side, 'card' | 'quote'> = { CARD: 'card', QUOTE: 'quote' };
+
+/** Every term a side is sent with — always all four, or the server refuses the side. */
+const TERM_FIELDS: TermField[] = ['freeKm', 'ratePerKm', 'freeWaitMinutes', 'waitRatePerMinute'];
+/** The terms shown beneath each carriage row that has any. */
+const TERMS_OF: Partial<Record<PriceLineKindDto, TermField[]>> = {
+  DISTANCE: ['freeKm', 'ratePerKm'],
+  WAITING: ['freeWaitMinutes', 'waitRatePerMinute'],
+};
+/** Names and the server's bounds (invoice edit schema). */
+const TERM: Record<TermField, { label: string; max: number; whole?: boolean; price?: boolean }> = {
+  freeKm: { label: 'Free km', max: 10_000 },
+  ratePerKm: { label: 'Price per km', max: 1_000, price: true },
+  freeWaitMinutes: { label: 'Free waiting (min)', max: 1_440, whole: true },
+  waitRatePerMinute: { label: 'Waiting price per min', max: 100, price: true },
+};
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 /** The server's own rounding (invoices.service editLine): no epsilon, so the preview matches what Save stores. */
@@ -96,6 +140,142 @@ function parsePct(v: string): number | null {
   return r >= 0 && r <= 100 ? r : null;
 }
 
+/* ----------------------------------------------------------------- terms */
+
+/** Up to four decimals, trailing zeros dropped: 4, 12.4, 0.125. */
+const num = (n: number) => String(Math.round(n * 10_000) / 10_000);
+/** True when a price has nothing finer than cents. */
+const inCents = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+/** A unit price: to the cent, or as finely as it was set. */
+const unitPrice = (n: number) => (inCents(n) ? money(n) : `$${num(n)}`);
+
+/** A term as it reads on its own, unit included. */
+function termText(f: TermField, n: number): string {
+  switch (f) {
+    case 'freeKm':
+      return `${num(n)} km`;
+    case 'ratePerKm':
+      return `${unitPrice(n)}/km`;
+    case 'freeWaitMinutes':
+      return `${num(n)} min`;
+    case 'waitRatePerMinute':
+      return `${unitPrice(n)}/min`;
+  }
+}
+
+/** A term as its input starts out: blank when the side has none. */
+function termDraft(f: TermField, n: number | null): string {
+  if (n === null) return '';
+  return TERM[f].price && inCents(n) ? n.toFixed(2) : num(n);
+}
+
+/** A typed term, or null when it is blank or outside what the server accepts. */
+function parseTerm(f: TermField, v: string): number | null {
+  const s = v.replace(/[$,\s]/g, '');
+  if (s === '') return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  const r = Math.round(n * 10_000) / 10_000;
+  if (r < 0 || r > TERM[f].max) return null;
+  if (TERM[f].whole && !Number.isInteger(r)) return null;
+  return r;
+}
+
+/** A term typed away from what was saved. One that cannot be read counts as moved. */
+function termMoved(f: TermField, v: string, saved: number | null): boolean {
+  if (v.trim() === '') return saved !== null;
+  const n = parseTerm(f, v);
+  return n === null || saved === null || Math.round(n * 10_000) !== Math.round(saved * 10_000);
+}
+
+/** The contract's Distance and Waiting, rounded as the server rounds. */
+const distanceAmount = (km: number, freeKm: number, perKm: number) =>
+  serverRound2(Math.max(0, km - freeKm) * perKm);
+const waitingAmount = (minutes: number, freeMinutes: number, perMinute: number) =>
+  serverRound2(Math.max(0, minutes - freeMinutes) * perMinute);
+
+/**
+ * Whether the job has the figure a Distance or Waiting row is worked out from.
+ * Without one the server leaves the row alone when terms are saved — it keeps
+ * its amount, and an amount typed for it applies — so it is never "from terms".
+ */
+function measuredFor(kind: 'DISTANCE' | 'WAITING', line: InvoiceLineDto): boolean {
+  return kind === 'DISTANCE' ? line.distanceKm !== null : line.waitMinutes !== null;
+}
+
+/** One carriage row's amount worked out from one side's four terms. Only called for a measured row. */
+function termsAmount(kind: 'DISTANCE' | 'WAITING', t: RateTermsInput, line: InvoiceLineDto): number {
+  return kind === 'DISTANCE'
+    ? distanceAmount(line.distanceKm ?? 0, t.freeKm, t.ratePerKm)
+    : waitingAmount(line.waitMinutes ?? 0, t.freeWaitMinutes, t.waitRatePerMinute);
+}
+
+/** A side's saved terms. The fallback covers a payload from before terms were sent. */
+function storedTerms(line: InvoiceLineDto, side: Side): RateTermsDto | null {
+  return line.rateTerms?.[SIDE_KEY[side]] ?? null;
+}
+
+function hasAnyTerm(t: RateTermsDto | null): boolean {
+  return t !== null && TERM_FIELDS.some((f) => t[f] !== null);
+}
+
+/** "a", "a and b", "a, b and c". */
+function listOf(words: string[]): string {
+  return words.length <= 1
+    ? (words[0] ?? '')
+    : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/**
+ * The working of one carriage row from one side's terms, in words, and the
+ * amount it comes to. Null when the job was not measured or the side lacks a
+ * term the row needs — the caller says which.
+ */
+function mathsOf(
+  kind: 'DISTANCE' | 'WAITING',
+  t: RateTermsDto | null,
+  line: InvoiceLineDto,
+): { text: string; amount: number } | null {
+  if (kind === 'DISTANCE') {
+    const km = line.distanceKm;
+    if (km === null || t === null || t.freeKm === null || t.ratePerKm === null) return null;
+    const free = t.freeKm;
+    const per = t.ratePerKm;
+    const billable = Math.max(0, km - free);
+    const amount = distanceAmount(km, free, per);
+    if (free <= 0) return { text: `${num(km)} km × ${unitPrice(per)}/km = ${money(amount)}`, amount };
+    if (billable === 0) {
+      return { text: `First ${num(free)} km free · all ${num(km)} km within it = ${money(amount)}`, amount };
+    }
+    return {
+      text: `First ${num(free)} km free · ${num(km)} km − ${num(free)} km = ${num(billable)} km × ${unitPrice(per)}/km = ${money(amount)}`,
+      amount,
+    };
+  }
+
+  const total = line.waitMinutes;
+  if (total === null || t === null || t.freeWaitMinutes === null || t.waitRatePerMinute === null) {
+    return null;
+  }
+  const free = t.freeWaitMinutes;
+  const per = t.waitRatePerMinute;
+  const billable = Math.max(0, total - free);
+  const amount = waitingAmount(total, free, per);
+  const pickup = line.pickupWaitMinutes;
+  const delivery = line.deliveryWaitMinutes;
+  const waited =
+    pickup !== null && delivery !== null
+      ? `Pickup ${num(pickup)} min + delivery ${num(delivery)} min = ${num(total)} min`
+      : `${num(total)} min waiting`;
+  const charged =
+    free <= 0
+      ? `${num(total)} min × ${unitPrice(per)}/min = ${money(amount)}`
+      : billable === 0
+        ? `first ${num(free)} min free · all within it = ${money(amount)}`
+        : `first ${num(free)} min free · ${num(billable)} min × ${unitPrice(per)}/min = ${money(amount)}`;
+  return { text: `${waited} · ${charged}`, amount };
+}
+
 /* ------------------------------------------------------------------ rows */
 
 interface Rows {
@@ -118,6 +298,40 @@ function rowsOf(line: InvoiceLineDto): Rows {
   };
 }
 
+/*
+ * A job is shown as quoted when it is priced from its quote, or when it has
+ * one and the server sent prices to compare. A job switched to the rate card
+ * keeps its quote but carries no comparison, and three columns of dashes
+ * would say nothing.
+ */
+function isQuoted(line: InvoiceLineDto): boolean {
+  return (
+    line.priceSource === 'QUOTE' ||
+    (line.quote !== null &&
+      line.priceLines.some((p) => p.cardAmount !== null || p.quotedAmount !== null))
+  );
+}
+
+/**
+ * The side whose terms a carriage row is charged from, as the server decides
+ * it (invoices.service editLine): on a job priced from its quote it is the
+ * row's own source, and null — typed by hand — follows neither; on any other
+ * job it is the card's. Keyed on `priceSource`, not on how the job is shown.
+ */
+function chargedSideOf(p: InvoicePriceLineDto, line: InvoiceLineDto): Side | null {
+  return line.priceSource === 'QUOTE' ? p.source : 'CARD';
+}
+
+/** The sides whose terms the table shows: the card's, and the quote's on a quoted job. */
+function termSidesOf(quoted: boolean): Side[] {
+  return quoted ? SIDES : ['CARD'];
+}
+
+/** The sides whose terms may be typed: a quote with no terms at all has nothing to change. */
+function typedSidesOf(line: InvoiceLineDto, quoted: boolean): Side[] {
+  return termSidesOf(quoted).filter((s) => s === 'CARD' || storedTerms(line, s) !== null);
+}
+
 /* ---------------------------------------------------------------- drafts */
 
 /** A hand-added price line as typed. `origin` is the saved row it started from, if any. */
@@ -126,6 +340,8 @@ interface ManualDraft {
   label: string;
   amount: string;
   origin: InvoicePriceLineDto | null;
+  /** The service ticked in Add service that added this line, in this editing session. */
+  serviceId?: string;
 }
 
 interface Drafts {
@@ -134,11 +350,26 @@ interface Drafts {
   manual: ManualDraft[];
   levyPct: string;
   taxPct: string;
+  /** Each side's four terms as typed; blank where the side has none. */
+  terms: Record<Side, Record<TermField, string>>;
+}
+
+function termDraftsOf(t: RateTermsDto | null): Record<TermField, string> {
+  return {
+    freeKm: termDraft('freeKm', t?.freeKm ?? null),
+    ratePerKm: termDraft('ratePerKm', t?.ratePerKm ?? null),
+    freeWaitMinutes: termDraft('freeWaitMinutes', t?.freeWaitMinutes ?? null),
+    waitRatePerMinute: termDraft('waitRatePerMinute', t?.waitRatePerMinute ?? null),
+  };
 }
 
 function draftsOf(line: InvoiceLineDto): Drafts {
   const rows = rowsOf(line);
   return {
+    terms: {
+      CARD: termDraftsOf(storedTerms(line, 'CARD')),
+      QUOTE: termDraftsOf(storedTerms(line, 'QUOTE')),
+    },
     amounts: Object.fromEntries(
       [...rows.carriage, ...rows.services]
         .filter((p) => p.editable)
@@ -160,6 +391,60 @@ function labelMissing(m: ManualDraft): boolean {
   return m.label.trim() === '' && (parseManual(m.amount) ?? 0) !== 0;
 }
 
+/** What the typed terms change, side by side. */
+interface TermsReview {
+  /** Sides with a term typed away from what was saved; each is sent whole. */
+  changed: Side[];
+  /** A changed side's four terms, once all four can be sent. */
+  values: Partial<Record<Side, RateTermsInput>>;
+  /** Inputs to highlight, per side. */
+  bad: Record<Side, Partial<Record<TermField, true>>>;
+  /** Why a changed side cannot be sent yet, in words. */
+  problems: string[];
+  count: number;
+}
+
+/*
+ * A side is sent as all four of its terms or not at all, so touching one term
+ * puts all four on the line: the untouched ones go as they were saved, and a
+ * side that never had one of them cannot be sent until it is filled in.
+ */
+function termsReviewOf(line: InvoiceLineDto, d: Drafts, quoted: boolean): TermsReview {
+  const out: TermsReview = { changed: [], values: {}, bad: { CARD: {}, QUOTE: {} }, problems: [], count: 0 };
+  for (const side of typedSidesOf(line, quoted)) {
+    const saved = storedTerms(line, side);
+    const draft = d.terms[side];
+    const moved = TERM_FIELDS.filter((f) => termMoved(f, draft[f], saved?.[f] ?? null));
+    if (moved.length === 0) continue;
+    out.changed.push(side);
+    out.count += moved.length;
+
+    const values: Partial<RateTermsInput> = {};
+    const missing: TermField[] = [];
+    for (const f of TERM_FIELDS) {
+      const n = parseTerm(f, draft[f]);
+      if (n !== null) {
+        values[f] = n;
+        continue;
+      }
+      out.bad[side][f] = true;
+      if (draft[f].trim() === '') missing.push(f);
+      else {
+        out.problems.push(
+          `${SIDE_NAME[side]}: ${TERM[f].label} must be ${TERM[f].whole ? 'a whole number ' : ''}from 0 to ${TERM[f].max.toLocaleString('en-US')}.`,
+        );
+      }
+    }
+    if (missing.length > 0) {
+      out.problems.push(
+        `${SIDE_NAME[side]} terms are saved as a set of four: fill in ${listOf(missing.map((f) => TERM[f].label))}.`,
+      );
+    }
+    if (TERM_FIELDS.every((f) => values[f] !== undefined)) out.values[side] = values as RateTermsInput;
+  }
+  return out;
+}
+
 /** What the drafts change, block by block, and whether they can be sent. */
 interface Review {
   count: number;
@@ -168,14 +453,53 @@ interface Review {
   services: boolean;
   levy: boolean;
   tax: boolean;
+  terms: TermsReview;
+  /**
+   * Carriage rows charged from a side whose terms are being typed, by key: the
+   * server works them out from those terms, so what is typed in Charged is set
+   * aside. The amount the terms come to, or null while they cannot be sent.
+   */
+  fromTerms: Map<string, number | null>;
+  /**
+   * Measured Distance and Waiting rows NOT charged from the terms being sent.
+   * The server sets aside any Distance or Waiting amount that comes with terms
+   * (only an unmeasured row takes one), so these keep their saved amount and
+   * none is sent for them.
+   */
+  heldByTerms: Set<string>;
 }
 
-function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts): Review {
+function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts, quoted: boolean): Review {
+  const terms = termsReviewOf(line, d, quoted);
+  const fromTerms = new Map<string, number | null>();
+  const heldByTerms = new Set<string>();
+  const sendingTerms = terms.changed.length > 0;
+  for (const p of rows.carriage) {
+    if (p.kind !== 'DISTANCE' && p.kind !== 'WAITING') continue;
+    if (!sendingTerms || !measuredFor(p.kind, line)) continue;
+    const side = chargedSideOf(p, line);
+    if (side === null || !terms.changed.includes(side)) {
+      heldByTerms.add(p.key);
+      continue;
+    }
+    const t = terms.values[side];
+    fromTerms.set(p.key, t ? termsAmount(p.kind, t, line) : null);
+  }
+
   // A value that cannot be read counts as a change: it no longer says what was saved.
   const moved = (p: InvoicePriceLineDto) => {
+    if (fromTerms.has(p.key)) return false;
     const v = d.amounts[p.key];
     return v !== undefined && parseAmount(v) !== round2(p.amount);
   };
+  // An amount typed beside new terms would be dropped by the server: say so, and hold Save.
+  for (const p of rows.carriage) {
+    if (heldByTerms.has(p.key) && moved(p)) {
+      terms.problems.push(
+        `${p.label}: save the term changes first, then change this amount — the two can't be saved together.`,
+      );
+    }
+  }
   const carriage = rows.carriage.filter(moved).length;
   const services = rows.services.filter(moved).length;
   const kept = new Set(d.manual.map((m) => m.origin?.id));
@@ -190,18 +514,22 @@ function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts): Review {
   const levy = parsePct(d.levyPct) !== round2(line.levyPct);
   const tax = parsePct(d.taxPct) !== round2(line.taxPct);
   const invalid =
-    Object.values(d.amounts).some((v) => parseAmount(v) === null) ||
+    Object.entries(d.amounts).some(([key, v]) => !fromTerms.has(key) && parseAmount(v) === null) ||
     d.manual.some((m) => parseManual(m.amount) === null || labelMissing(m)) ||
     parsePct(d.levyPct) === null ||
-    parsePct(d.taxPct) === null;
+    parsePct(d.taxPct) === null ||
+    terms.problems.length > 0;
 
   return {
-    count: carriage + services + manual + Number(levy) + Number(tax),
+    count: carriage + services + manual + Number(levy) + Number(tax) + terms.count,
     invalid,
     carriage: carriage > 0,
     services: services + manual > 0,
     levy,
     tax,
+    terms,
+    fromTerms,
+    heldByTerms,
   };
 }
 
@@ -212,13 +540,27 @@ function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts): Review {
  * that moved are sent. Within a block it is all or nothing: the carriage rows
  * together, and the services with the manual lines, because the manual list is
  * replaced whole — that is how a removed line is said.
+ *
+ * A row worked out from typed terms is left out of the carriage block: the
+ * terms decide it, and an amount beside them would only contradict them. So is
+ * any other measured Distance or Waiting row while terms go: the server sets
+ * such an amount aside, so sending one would only claim a change it ignores.
  */
 function payloadOf(line: InvoiceLineDto, rows: Rows, d: Drafts, r: Review): EditInvoiceLinePayload {
   const amountOf = (p: InvoicePriceLineDto) => parseAmount(d.amounts[p.key] ?? '') ?? p.amount;
   const body: EditInvoiceLinePayload = {};
   if (r.carriage) {
-    for (const p of rows.carriage) body[CARRIAGE_FIELD[p.kind as CarriageKind]] = amountOf(p);
+    for (const p of rows.carriage) {
+      if (r.fromTerms.has(p.key) || r.heldByTerms.has(p.key)) continue;
+      body[CARRIAGE_FIELD[p.kind as CarriageKind]] = amountOf(p);
+    }
   }
+  const rateTerms: NonNullable<EditInvoiceLinePayload['rateTerms']> = {};
+  for (const side of r.terms.changed) {
+    const t = r.terms.values[side];
+    if (t) rateTerms[SIDE_KEY[side]] = { ...t };
+  }
+  if (rateTerms.card || rateTerms.quote) body.rateTerms = rateTerms;
   if (r.services) {
     body.serviceAmounts = rows.services
       .filter((p) => p.editable)
@@ -242,6 +584,16 @@ interface Totals {
   total: number;
 }
 
+/**
+ * What one row would be charged after Save: worked out from typed terms when
+ * it is charged from them, otherwise as typed. Unreadable keeps the saved amount.
+ */
+function chargedOf(p: InvoicePriceLineDto, d: Drafts, r: Review | null): number {
+  if (r?.fromTerms.has(p.key)) return r.fromTerms.get(p.key) ?? p.amount;
+  const v = d.amounts[p.key];
+  return v === undefined ? p.amount : (parseAmount(v) ?? p.amount);
+}
+
 /** What the server last worked out. */
 function storedTotals(line: InvoiceLineDto, rows: Rows): Totals {
   return {
@@ -257,13 +609,11 @@ function storedTotals(line: InvoiceLineDto, rows: Rows): Totals {
  * The server's formula run over the drafts: levy on the carriage, services and
  * manual lines added after it, tax on the subtotal, rounded at every step as
  * the server rounds. A value that cannot be read keeps its saved amount here;
- * the field itself is flagged.
+ * the field itself is flagged. A row charged from typed terms is what those
+ * terms come to.
  */
-function liveTotals(line: InvoiceLineDto, rows: Rows, d: Drafts): Totals {
-  const charged = (p: InvoicePriceLineDto) => {
-    const v = d.amounts[p.key];
-    return v === undefined ? p.amount : (parseAmount(v) ?? p.amount);
-  };
+function liveTotals(line: InvoiceLineDto, rows: Rows, d: Drafts, r: Review): Totals {
+  const charged = (p: InvoicePriceLineDto) => chargedOf(p, d, r);
   const carriage = serverRound2(sum(rows.carriage.map(charged)));
   const services = serverRound2(
     sum(rows.services.map(charged)) +
@@ -278,6 +628,8 @@ function liveTotals(line: InvoiceLineDto, rows: Rows, d: Drafts): Totals {
 /* ------------------------------------------------------------- component */
 
 export interface PriceTabProps {
+  /** The invoice the job is on: the service picker asks for this job's priced services. */
+  invoiceId: string;
   line: InvoiceLineDto;
   /** False once the invoice is approved: everything goes read-only. */
   editable: boolean;
@@ -297,8 +649,18 @@ const NUM_CELL = cn(NUM, 'whitespace-nowrap text-right text-foreground');
 /** The compact inputs inside the table. */
 const FIELD = 'h-[30px] rounded-lg bg-white px-2 text-[13px] text-foreground md:text-[13px]';
 const INVALID = 'border-destructive ring-[3px] ring-destructive/20';
+/** A term's row under Distance or Waiting: tucked under its row, quieter than it. */
+const TERM_TD = 'px-2 py-[3px] align-middle text-[12.5px]';
 
-export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource }: PriceTabProps) {
+export function PriceTab({
+  invoiceId,
+  line,
+  editable,
+  busy,
+  isAdmin,
+  onSave,
+  onSwitchSource,
+}: PriceTabProps) {
   const [drafts, setDrafts] = useState(() => draftsOf(line));
   const [draftsFor, setDraftsFor] = useState(line);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -311,23 +673,21 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
   }
 
   const rows = rowsOf(line);
-  /*
-   * A job is shown as quoted when it is priced from its quote, or when it has
-   * one and the server sent prices to compare. A job switched to the rate card
-   * keeps its quote but carries no comparison, and three columns of dashes
-   * would say nothing.
-   */
-  const quoted =
-    line.priceSource === 'QUOTE' ||
-    (line.quote !== null &&
-      line.priceLines.some((p) => p.cardAmount !== null || p.quotedAmount !== null));
+  const quoted = isQuoted(line);
   // The server only switches a row on a job priced from its quote.
   const canSwitch = editable && isAdmin && line.priceSource === 'QUOTE';
   const cols = quoted ? 5 : 2;
 
-  const review = editable ? reviewOf(line, rows, drafts) : null;
+  const review = editable ? reviewOf(line, rows, drafts, quoted) : null;
   const dirty = review !== null && review.count > 0;
-  const totals = dirty ? liveTotals(line, rows, drafts) : storedTotals(line, rows);
+  const totals = review && dirty ? liveTotals(line, rows, drafts, review) : storedTotals(line, rows);
+
+  // Terms: every side shown may be read; the typed ones only while the invoice is open.
+  const termSides = termSidesOf(quoted);
+  const typedSides = editable ? typedSidesOf(line, quoted) : [];
+  const showTerms =
+    typedSides.length > 0 || termSides.some((s) => hasAnyTerm(storedTerms(line, s)));
+  const atCap = drafts.manual.length >= MAX_MANUAL;
   const levyPct = dirty ? (parsePct(drafts.levyPct) ?? line.levyPct) : line.levyPct;
   // A levy row with nothing on it is left out, unless one can be added here.
   const showLevy = rows.levy !== undefined || line.levyPct > 0 || editable;
@@ -355,13 +715,100 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
     }));
   const removeManual = (uid: string) =>
     setDrafts((d) => ({ ...d, manual: d.manual.filter((m) => m.uid !== uid) }));
-  const addManual = () => {
+  /** A new hand-added line: blank, or a ticked service at its price — editable either way. */
+  const addManual = (label = '', amount = '0.00', serviceId?: string) => {
     newRows.current += 1;
     const uid = `new-${newRows.current}`;
+    setDrafts((d) =>
+      d.manual.length >= MAX_MANUAL
+        ? d
+        : { ...d, manual: [...d.manual, { uid, label, amount, origin: null, serviceId }] },
+    );
+  };
+  /** Takes back the lines ticking these services added; lines typed or saved are left alone. */
+  const untickServices = (serviceIds: string[]) =>
     setDrafts((d) => ({
       ...d,
-      manual: [...d.manual, { uid, label: '', amount: '0.00', origin: null }],
+      manual: d.manual.filter((m) => m.serviceId === undefined || !serviceIds.includes(m.serviceId)),
     }));
+  const setTerm = (side: Side, f: TermField, v: string) =>
+    setDrafts((d) => ({ ...d, terms: { ...d.terms, [side]: { ...d.terms[side], [f]: v } } }));
+
+  /** What a row would be charged after Save. */
+  const chargedNow = (p: InvoicePriceLineDto) =>
+    editable ? chargedOf(p, drafts, review) : p.amount;
+  /** A side's terms as the working should read them: typed ones once they can be sent. */
+  const termsIn = (side: Side): RateTermsDto | null =>
+    review?.terms.values[side] ?? storedTerms(line, side);
+
+  /*
+   * Under Distance and Waiting: the working from the side the row is charged
+   * from, so the reader can check the sum without a calculator. A row typed by
+   * hand, or a side missing a term, keeps the server's own working. While the
+   * other side's terms are being typed, what they will come to is said too.
+   */
+  const rowDetail = (p: InvoicePriceLineDto): ReactNode => {
+    if (p.kind !== 'DISTANCE' && p.kind !== 'WAITING') return detailOf(p.detail, p);
+    const kind = p.kind;
+    const measured = kind === 'DISTANCE' ? line.distanceKm !== null : line.waitMinutes !== null;
+    if (!measured) {
+      return detailOf(kind === 'DISTANCE' ? 'Distance not measured' : 'Waiting not recorded', p);
+    }
+    const side = chargedSideOf(p, line);
+    let text = p.detail;
+    if (side !== null) {
+      const m = mathsOf(kind, termsIn(side), line);
+      if (m) {
+        const now = chargedNow(p);
+        text = differs(m.amount, now) ? `${m.text} · ${money(now)} charged instead` : m.text;
+      }
+    }
+    const more = termSides
+      .filter((s) => s !== side)
+      .flatMap((s) => {
+        const t = review?.terms.values[s];
+        const m = t ? mathsOf(kind, t, line) : null;
+        return m ? [`${SIDE_NAME[s]} after save: ${m.text}`] : [];
+      });
+    return detailOf(text, p, more);
+  };
+
+  /** One term's cell for one side: an input while it may be typed, its value otherwise. */
+  const termCell = (side: Side, f: TermField): ReactNode => {
+    if (typedSides.includes(side)) {
+      return (
+        <TermInput
+          label={`${TERM[f].label} (${SIDE_NAME[side].toLowerCase()})`}
+          value={drafts.terms[side][f]}
+          integer={TERM[f].whole === true}
+          invalid={review?.terms.bad[side][f] === true}
+          onChange={(v) => setTerm(side, f, v)}
+        />
+      );
+    }
+    const v = storedTerms(line, side)?.[f] ?? null;
+    return <span className="text-muted-foreground">{v === null ? '—' : termText(f, v)}</span>;
+  };
+
+  /** The term rows under Distance or Waiting, in the column of each side. */
+  const termRows = (p: InvoicePriceLineDto): ReactNode => {
+    const fields = TERMS_OF[p.kind];
+    if (!fields || !showTerms) return null;
+    return fields.map((f) => (
+      <tr key={f} data-term={f}>
+        <td className={cn(TERM_TD, 'whitespace-nowrap pl-5 text-muted-foreground')}>{TERM[f].label}</td>
+        {quoted ? (
+          <>
+            <td className={cn(TERM_TD, NUM_CELL)}>{termCell('CARD', f)}</td>
+            <td className={cn(TERM_TD, NUM_CELL)}>{termCell('QUOTE', f)}</td>
+            <td className={TERM_TD} />
+            <td className={TERM_TD} />
+          </>
+        ) : (
+          <td className={cn(TERM_TD, NUM_CELL)}>{termCell('CARD', f)}</td>
+        )}
+      </tr>
+    ));
   };
 
   const from = (p: InvoicePriceLineDto | undefined, kind: PriceLineKindDto) => (
@@ -376,7 +823,9 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
   );
 
   const priceRow = (p: InvoicePriceLineDto) => {
-    const draft = editable && p.editable ? drafts.amounts[p.key] : undefined;
+    // Charged from terms being typed: the terms decide it, so it is shown worked out, not typed.
+    const fromTerms = review?.fromTerms.has(p.key) === true;
+    const draft = editable && p.editable && !fromTerms ? drafts.amounts[p.key] : undefined;
     return (
       <LineRows
         key={p.id}
@@ -385,7 +834,13 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
         card={p.cardAmount}
         quote={p.quotedAmount}
         charged={
-          draft !== undefined ? (
+          fromTerms ? (
+            <InputAligned on>
+              <span title="Worked out from the terms below" data-testid={`terms-amount-${p.key}`}>
+                <Amount value={chargedNow(p)} card={p.cardAmount} />
+              </span>
+            </InputAligned>
+          ) : draft !== undefined ? (
             <AmountInput
               label={p.label}
               value={draft}
@@ -397,7 +852,8 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
           )
         }
         from={from(p, p.kind)}
-        detail={detailOf(p.detail, p)}
+        sub={termRows(p)}
+        detail={rowDetail(p)}
       />
     );
   };
@@ -466,6 +922,19 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
             </thead>
             <tbody>
               {rows.carriage.map(priceRow)}
+              {review && review.terms.problems.length > 0 && (
+                <tr>
+                  <td colSpan={cols} className={cn('px-2 py-2', DIVIDER)}>
+                    <div role="alert" className="flex flex-col gap-0.5">
+                      {review.terms.problems.map((m) => (
+                        <p key={m} className="text-[12px] font-semibold text-destructive">
+                          {m}
+                        </p>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              )}
 
               <SumRow
                 quoted={quoted}
@@ -519,16 +988,28 @@ export function PriceTab({ line, editable, busy, isAdmin, onSave, onSwitchSource
               {editable && (
                 <tr>
                   <td colSpan={cols} className="px-2 py-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-primary"
-                      disabled={busy}
-                      leadingIcon={<Icon name="plus" size={13} />}
-                      onClick={addManual}
-                    >
-                      Add price line
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-primary"
+                        disabled={busy || atCap}
+                        title={atCap ? `A job can carry at most ${MAX_MANUAL} added lines` : undefined}
+                        leadingIcon={<Icon name="plus" size={13} />}
+                        onClick={() => addManual()}
+                      >
+                        Add price line
+                      </Button>
+                      <ServicePicker
+                        invoiceId={invoiceId}
+                        lineId={line.id}
+                        busy={busy}
+                        atCap={atCap}
+                        manual={drafts.manual}
+                        onTick={(s) => addManual(s.name, fmt(s.rate), s.id)}
+                        onUntick={untickServices}
+                      />
+                    </div>
                   </td>
                 </tr>
               )}
@@ -637,18 +1118,33 @@ function maybe(n: number | null): ReactNode {
  * What sits under a row: the server's working for it, and — while the row is
  * charged from the quote — the quote's reason for differing from the card. Once
  * the row is charged from elsewhere the reason no longer explains anything.
+ * `more` are further lines of working, set the same way under the first.
  */
-function detailOf(text: string | null, p: InvoicePriceLineDto | undefined): ReactNode {
+function detailOf(
+  text: string | null,
+  p: InvoicePriceLineDto | undefined,
+  more: string[] = [],
+): ReactNode {
   const reason =
     p && p.source === 'QUOTE' && p.reason
       ? `Quote reason: “${p.reason}”${p.reasonBy ? ` — ${p.reasonBy}` : ''}`
       : null;
-  if (!text && !reason) return null;
+  if (!text && !reason && more.length === 0) return null;
   return (
     <>
       {text && <p className="text-[12px] text-muted-foreground">{text}</p>}
+      {more.map((m) => (
+        <p key={m} className="mt-0.5 text-[12px] text-muted-foreground">
+          {m}
+        </p>
+      ))}
       {reason && (
-        <p className={cn('flex items-center gap-[5px] text-[12px] text-[#6D5A10]', text && 'mt-1')}>
+        <p
+          className={cn(
+            'flex items-center gap-[5px] text-[12px] text-[#6D5A10]',
+            (text || more.length > 0) && 'mt-1',
+          )}
+        >
           <Icon name="note" size={12} className="shrink-0" />
           {reason}
         </p>
@@ -657,7 +1153,10 @@ function detailOf(text: string | null, p: InvoicePriceLineDto | undefined): Reac
   );
 }
 
-/** One price: its main row, and its working on a full-width row beneath when it has any. */
+/**
+ * One price: its main row, any rows of its own beneath it (Distance's and
+ * Waiting's terms), and its working on a full-width row under those.
+ */
 function LineRows({
   quoted,
   item,
@@ -665,6 +1164,7 @@ function LineRows({
   quote,
   charged,
   from,
+  sub,
   detail,
 }: {
   quoted: boolean;
@@ -673,10 +1173,12 @@ function LineRows({
   quote: number | null;
   charged: ReactNode;
   from: ReactNode;
+  sub?: ReactNode;
   detail: ReactNode;
 }) {
   const hasDetail = detail !== null && detail !== undefined;
-  const td = cn(TD, hasDetail ? 'pb-[3px]' : DIVIDER);
+  const hasSub = sub !== null && sub !== undefined;
+  const td = cn(TD, hasDetail || hasSub ? 'pb-[3px]' : DIVIDER);
   return (
     <>
       <tr>
@@ -686,6 +1188,13 @@ function LineRows({
         <td className={cn(td, NUM_CELL)}>{charged}</td>
         {quoted && <td className={cn(td, 'whitespace-nowrap')}>{from}</td>}
       </tr>
+      {sub}
+      {/* Rows of its own and no working: the divider still has to close the price. */}
+      {hasSub && !hasDetail && (
+        <tr>
+          <td colSpan={quoted ? 5 : 2} className={cn('h-1.5 p-0', DIVIDER)} />
+        </tr>
+      )}
       {hasDetail && (
         <tr>
           <td colSpan={quoted ? 5 : 2} className={cn('px-2 pb-2.5 pt-0 whitespace-normal', DIVIDER)}>
@@ -803,6 +1312,193 @@ function PctInput({
       />
       <span className="text-muted-foreground">%</span>
     </span>
+  );
+}
+
+/** One term of one side: free km, a price per km, free minutes or a price per minute. */
+function TermInput({
+  label,
+  value,
+  integer,
+  invalid,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  integer: boolean;
+  /** Set once the side is being typed and this term cannot be sent as it stands. */
+  invalid: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <Input
+      align="right"
+      inputMode={integer ? 'numeric' : 'decimal'}
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      placeholder="—"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={cn(FIELD, NUM, 'ml-auto w-[92px]', invalid && INVALID)}
+    />
+  );
+}
+
+type ServiceOption = InvoiceLineServiceOptionsDto['services'][number];
+
+/** Where a service's price comes from, tagged the way the consignment form's picker tags "their price". */
+const SERVICE_SOURCE: Record<ServiceOption['source'], ServicePickerTag> = {
+  CARD: { text: 'Card', tone: 'card' },
+  GENERIC: { text: 'Generic', tone: 'card' },
+  STANDARD: { text: 'Standard', tone: 'standard' },
+};
+
+const normalName = (s: string) => s.trim().toLowerCase();
+
+/*
+ * Add service: the services this job may be billed, each at the price it would
+ * get, read from the server only once the list is opened. It looks and works
+ * like the consignment form's Additional services (the same ServicePickerPanel
+ * pieces): ticking a service adds a hand-added line at that price — the same
+ * editable draft as Add price line, saved the same way — and unticking it takes
+ * that unsaved line back, so nothing here prices anything by itself.
+ *
+ * A tick is remembered on the draft line it added (`serviceId`), not here, so a
+ * line removed from the table, Discard, or a save all clear it with no
+ * bookkeeping of their own. Services already on the job, and ones whose name a
+ * typed or saved line already carries, show ticked and cannot be changed.
+ *
+ * The Radix popover, `modal`, for the reason ClientServicesField gives: the
+ * panel may sit inside a Radix dialog, which makes everything outside it inert.
+ */
+function ServicePicker({
+  invoiceId,
+  lineId,
+  busy,
+  atCap,
+  manual,
+  onTick,
+  onUntick,
+}: {
+  invoiceId: string;
+  lineId: string;
+  busy: boolean;
+  /** At the hand-added line cap: nothing more may be ticked, though a tick may be taken back. */
+  atCap: boolean;
+  /** The hand-added lines as drafted. */
+  manual: ManualDraft[];
+  onTick: (s: ServiceOption) => void;
+  onUntick: (serviceIds: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const options = useQuery({
+    queryKey: ['invoice-line-service-options', invoiceId, lineId],
+    queryFn: () => api.listInvoiceLineServiceOptions(invoiceId, lineId),
+    enabled: open,
+  });
+
+  const ticked = new Set(manual.flatMap((m) => (m.serviceId === undefined ? [] : [m.serviceId])));
+  // Lines not added by a tick here, so a service is not added twice by accident.
+  const otherNames = new Set(
+    manual.filter((m) => m.serviceId === undefined).map((m) => normalName(m.label)),
+  );
+  const count = ticked.size;
+  const capText = `A job can carry at most ${MAX_MANUAL} added lines`;
+
+  const card = options.data?.rateCard ?? null;
+  const services = options.data?.services ?? [];
+  const q = query.trim().toLowerCase();
+  const match = (s: ServiceOption) => !q || s.name.toLowerCase().includes(q);
+  const theirRows = services.filter((s) => s.source !== 'STANDARD').filter(match);
+  const standardRows = services.filter((s) => s.source === 'STANDARD').filter(match);
+  // With no card, the list is the standard one alone — as on an order with no customer.
+  const showTheirs = card !== null || services.some((s) => s.source !== 'STANDARD');
+
+  const option = (s: ServiceOption) => {
+    const mine = ticked.has(s.id);
+    const note = s.onJob
+      ? 'on this job'
+      : !mine && otherNames.has(normalName(s.name))
+        ? 'added'
+        : null;
+    return (
+      <ServicePickerRow
+        key={s.id}
+        name={s.name}
+        rate={s.rate}
+        checked={mine || note !== null}
+        disabled={busy || note !== null || (atCap && !mine)}
+        note={note}
+        tag={SERVICE_SOURCE[s.source]}
+        onToggle={(on) => (on ? onTick(s) : onUntick([s.id]))}
+      />
+    );
+  };
+
+  return (
+    <Popover modal open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <ServicePickerTrigger
+          open={open}
+          muted={count === 0}
+          // A line ticked here can always be taken back, even at the cap.
+          disabled={busy || (atCap && count === 0)}
+          title={atCap ? capText : undefined}
+          className="w-[260px] max-w-full"
+        >
+          {count === 0 ? 'Add service…' : `Add service · ${count} added`}
+        </ServicePickerTrigger>
+      </PopoverTrigger>
+      <ServicePickerContent
+        query={query}
+        onQueryChange={setQuery}
+        count={count}
+        onClear={() => onUntick([...ticked])}
+        onDone={() => setOpen(false)}
+        notice={atCap ? <ServicePickerWarning>{capText}.</ServicePickerWarning> : undefined}
+      >
+        {options.isPending ? (
+          <ServicePickerStatus>Loading…</ServicePickerStatus>
+        ) : options.isError ? (
+          <ServicePickerStatus error>Couldn't load the services. Close and try again.</ServicePickerStatus>
+        ) : (
+          <>
+            {/* ------------------------------------------- the job's rate card */}
+            {showTheirs && (
+              <>
+                <ServicePickerHeading>
+                  {card ? `Their rate card · ${card.name}` : 'Their rate card'}
+                </ServicePickerHeading>
+                {theirRows.length === 0 ? (
+                  <ServicePickerEmpty>
+                    {q ? 'Nothing matches.' : 'No charges are priced on their card.'}
+                  </ServicePickerEmpty>
+                ) : (
+                  theirRows.map(option)
+                )}
+              </>
+            )}
+
+            {/* ------------------------------------------- the standard list */}
+            <ServicePickerHeading>
+              {showTheirs ? 'Standard list · billed at the standard price' : 'Standard list'}
+            </ServicePickerHeading>
+            {standardRows.length === 0 ? (
+              <ServicePickerEmpty>
+                {q
+                  ? 'Nothing matches.'
+                  : showTheirs
+                    ? 'Every priced charge is already in their list above.'
+                    : 'No services are priced for this job.'}
+              </ServicePickerEmpty>
+            ) : (
+              standardRows.map(option)
+            )}
+          </>
+        )}
+      </ServicePickerContent>
+    </Popover>
   );
 }
 

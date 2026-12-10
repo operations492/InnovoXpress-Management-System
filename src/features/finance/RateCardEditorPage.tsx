@@ -23,8 +23,17 @@
  *  - The whole body is keyed by card id, so no state crosses between cards.
  *  - Every URL change starts from the live address bar, so a request that
  *    finishes late can never undo a choice made while it was out.
+ *
+ * The same editor runs in two hosts. Routed (`/finance/rate-cards/:cardId`)
+ * the selection lives in the URL and the page links out to the catalogues.
+ * Embedded (`RateCardDialog`, opened from anywhere — invoices) the selection
+ * is local state read through a ref, nothing navigates, and closing goes
+ * through the same unsaved-changes guard that leaving the page does.
+ *
+ * A card may have no zone list yet. Then the zone and price steps say so
+ * instead of loading, because there is nothing to price against.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Icon } from '@/ui';
@@ -62,6 +71,115 @@ export function RateCardEditorPage() {
   return <RateCardEditor key={cardId} cardId={cardId} />;
 }
 
+export interface RateCardEditorProps {
+  cardId: string;
+  /** In a dialog: local selection, no navigation, no beforeunload. */
+  embedded?: boolean;
+  /** Embedded only: called when the editor is done (after any unsaved-changes prompt). */
+  onClose?: () => void;
+  /**
+   * Embedded only: receives a close that asks about unsaved prices first (or
+   * null on unmount), so a host dialog's own X / Esc / overlay can route
+   * through the same guard instead of dropping edits silently.
+   */
+  registerCloseGuard?: (close: (() => void) | null) => void;
+}
+
+/** One card's editor, routed (the page) or embedded (a dialog). */
+export function RateCardEditor({
+  cardId,
+  embedded = false,
+  onClose,
+  registerCloseGuard,
+}: RateCardEditorProps) {
+  // Keyed here too, so an embedding host never carries state between cards.
+  return embedded ? (
+    <EmbeddedEditor
+      key={cardId}
+      cardId={cardId}
+      onClose={onClose}
+      registerCloseGuard={registerCloseGuard}
+    />
+  ) : (
+    <RoutedEditor key={cardId} cardId={cardId} />
+  );
+}
+
+/**
+ * Where the selection lives and what "leaving" means. The body never touches
+ * the router itself, so the embedded editor needs no Router above it.
+ */
+interface EditorHost {
+  embedded: boolean;
+  /** The selection as of this render. */
+  params: URLSearchParams;
+  /** The selection right now — never a render's stale copy. */
+  live: () => URLSearchParams;
+  /** Rewrite the selection, starting from `live()`. */
+  update: (change: (p: URLSearchParams) => void, replace?: boolean) => void;
+  /** Open another console page. Null when embedded: nothing there navigates. */
+  navigate: ((path: string) => void) | null;
+  /** Back to the list (routed) or close the dialog (embedded). Unguarded. */
+  exit: () => void;
+  registerCloseGuard?: (close: (() => void) | null) => void;
+}
+
+function RoutedEditor({ cardId }: { cardId: string }) {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  /*
+   * Every search-param write starts from the LIVE URL, never from React
+   * Router's `setParams(prev => …)`: that `prev` is the params of the render
+   * that created the setter, not the address bar now. A callback landing after
+   * a request (a removal, a new level) would rebuild the URL from that stale
+   * copy and silently wipe whatever the operator picked in the meantime.
+   */
+  const live = () => new URLSearchParams(window.location.search);
+  const host: EditorHost = {
+    embedded: false,
+    params,
+    live,
+    update: (change, replace = false) => {
+      const next = live();
+      change(next);
+      setParams(next, { replace });
+    },
+    navigate: (path) => void navigate(path),
+    exit: () => void navigate('/finance/rate-cards'),
+  };
+  return <CardLoader cardId={cardId} host={host} />;
+}
+
+function EmbeddedEditor({
+  cardId,
+  onClose,
+  registerCloseGuard,
+}: {
+  cardId: string;
+  onClose?: () => void;
+  registerCloseGuard?: (close: (() => void) | null) => void;
+}) {
+  const [params, setParams] = useState(() => new URLSearchParams());
+  // The same "live, not this render's" rule as the URL: the ref is written
+  // synchronously, so a callback landing late reads the latest choice.
+  const current = useRef(params);
+  const host: EditorHost = {
+    embedded: true,
+    params,
+    live: () => new URLSearchParams(current.current),
+    update: (change) => {
+      const next = new URLSearchParams(current.current);
+      change(next);
+      current.current = next;
+      setParams(next);
+    },
+    navigate: null,
+    exit: () => onClose?.(),
+    registerCloseGuard,
+  };
+  return <CardLoader cardId={cardId} host={host} />;
+}
+
 function BackLink({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -75,15 +193,14 @@ function BackLink({ onClick }: { onClick: () => void }) {
 }
 
 /** Loads the card; the editor itself only ever mounts with real data. */
-function RateCardEditor({ cardId }: { cardId: string }) {
-  const navigate = useNavigate();
+function CardLoader({ cardId, host }: { cardId: string; host: EditorHost }) {
   const card = useQuery({ queryKey: ['rateCard', cardId], queryFn: () => api.getRateCard(cardId) });
 
-  if (card.data) return <EditorBody cardId={cardId} card={card.data} />;
+  if (card.data) return <EditorBody cardId={cardId} card={card.data} host={host} />;
 
   return (
     <div className="flex flex-col gap-3 p-3 sm:p-4">
-      <BackLink onClick={() => navigate('/finance/rate-cards')} />
+      {!host.embedded && <BackLink onClick={host.exit} />}
       {card.isError ? (
         <div className="flex flex-col items-start gap-3 rounded-xl border bg-card p-6">
           <p role="alert" className="text-sm font-medium text-foreground">
@@ -94,8 +211,8 @@ function RateCardEditor({ cardId }: { cardId: string }) {
             <Button variant="utility" size="sm" onClick={() => void card.refetch()}>
               Try again
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/finance/rate-cards')}>
-              Back to Rate Cards
+            <Button variant="ghost" size="sm" onClick={host.exit}>
+              {host.embedded ? 'Close' : 'Back to Rate Cards'}
             </Button>
           </div>
         </div>
@@ -127,34 +244,48 @@ interface LevelOnCard {
 /** Inactive levels too: a retired level this card still prices must keep its name. */
 const LEVELS_KEY = ['serviceLevels', { includeInactive: true }];
 
-function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto }) {
-  const navigate = useNavigate();
+/**
+ * Every customer name on the card. `?? []` is deliberate: a backend one deploy
+ * behind still sends a single `client` and no `clients`, and the header must
+ * not take the whole editor down with it.
+ */
+function clientNames(card: RateCardDetailDto): string[] {
+  return (card.clients ?? []).map((c) => c.name);
+}
+
+/** "Acme, Beta, Gamma +2 more", the Generic card's reach, or nothing for a card with no customers. */
+function clientsLabel(card: RateCardDetailDto): string {
+  if (card.isGeneric) return 'Generic — applies to every customer without a matching card';
+  const names = clientNames(card);
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ');
+}
+
+function EditorBody({
+  cardId,
+  card,
+  host,
+}: {
+  cardId: string;
+  card: RateCardDetailDto;
+  host: EditorHost;
+}) {
   const { flash } = useToast();
   const qc = useQueryClient();
   const cardKey = ['rateCard', cardId];
 
   /*
-   * The choices live in the URL, not in component state: the selection
+   * Routed, the choices live in the URL, not in component state: the selection
    * survives a refresh, can be pasted to a colleague, and Back steps through it.
+   * Embedded, they live in the host's local state. Either way every write
+   * starts from `host.live()`, never from this render's copy.
    */
-  const [params, setParams] = useSearchParams();
+  const { params } = host;
   const sl = params.get('sl');
   const fi = params.get('fi');
   const to = params.get('to');
 
-  /*
-   * Every search-param write starts from the LIVE URL, never from React
-   * Router's `setParams(prev => …)`: that `prev` is the params of the render
-   * that created the setter, not the address bar now. A callback landing after
-   * a request (a removal, a new level) would rebuild the URL from that stale
-   * copy and silently wipe whatever the operator picked in the meantime.
-   */
-  const liveParams = () => new URLSearchParams(window.location.search);
-  const updateParams = (change: (p: URLSearchParams) => void, replace = false) => {
-    const next = liveParams();
-    change(next);
-    setParams(next, { replace });
-  };
+  const liveParams = host.live;
+  const updateParams = host.update;
 
   const setSelection = (patch: Selection, replace = false) =>
     updateParams((p) => {
@@ -164,10 +295,12 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
       }
     }, replace);
 
-  const zoneListId = card.zoneList.id;
+  /* No zone list yet: nothing to fetch, and the zone and price steps say so. */
+  const zoneListId = card.zoneList?.id ?? null;
   const zoneList = useQuery({
     queryKey: ['zoneList', zoneListId],
-    queryFn: () => api.getZoneList(zoneListId),
+    queryFn: () => api.getZoneList(zoneListId as string),
+    enabled: zoneListId !== null,
   });
   const levelCatalogue = useQuery({
     queryKey: LEVELS_KEY,
@@ -272,15 +405,16 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
   }, [draft, draftDirty]);
 
   // Closing the tab or reloading with unsaved numbers asks the browser to confirm.
+  // Not when embedded: the dialog's host page owns the tab.
   useEffect(() => {
-    if (!draftDirty) return;
+    if (!draftDirty || host.embedded) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [draftDirty]);
+  }, [draftDirty, host.embedded]);
 
   /*
    * First visit with a bare URL: open on the first saved price so the steps
@@ -288,7 +422,7 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
    * an arbitrary level, so nothing appears that the operator did not choose.
    */
   useEffect(() => {
-    if (params.get('sl')) return;
+    if (liveParams().get('sl')) return;
     const first = card.rates[0];
     if (first) setSelection({ sl: first.serviceLevel.id, to: first.toZone.id }, true);
     // Once per card: the body is keyed by card id and mounts with data.
@@ -324,11 +458,28 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     }, leaving);
   };
 
+  /** Open another console page. Only ever wired up when routed (`host.navigate`). */
   const leave = (path: string) =>
     guard(() => {
       setDraft(null);
-      navigate(path);
+      host.navigate?.(path);
     }, true);
+
+  /** Back to the list, or close the dialog — after "Discard unsaved changes?" if there are any. */
+  const exit = () =>
+    guard(() => {
+      setDraft(null);
+      host.exit();
+    }, true);
+
+  // Embedded: the dialog's own X / Esc / overlay close through `exit` too.
+  // Re-registered every commit so the host always holds this render's guard.
+  const { registerCloseGuard } = host;
+  useEffect(() => {
+    if (!registerCloseGuard) return;
+    registerCloseGuard(exit);
+    return () => registerCloseGuard(null);
+  });
 
   // ------------------------------------------------------------- mutations
 
@@ -496,7 +647,9 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
     saveRate.isError && sameCell(saveRate.variables) ? errorText(saveRate.error) : null;
 
   let step4: ReactNode;
-  if (draftElsewhere && draft) {
+  if (zoneListId === null) {
+    step4 = <Note>No zone list on this card yet, so there is nothing to price.</Note>;
+  } else if (draftElsewhere && draft) {
     step4 = (
       <Note>
         <Badge tone="warning">Unsaved changes</Badge>
@@ -550,25 +703,62 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
 
   // ----------------------------------------------------------------- render
 
+  const routed = host.navigate !== null;
+  const who = clientsLabel(card);
+  const meta = [
+    who,
+    card.zoneList?.name ?? 'No zone list',
+    `${card.validFrom.slice(0, 10)} → ${card.validTo.slice(0, 10)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="px-3 pt-3 sm:px-4 sm:pt-4">
-        <BackLink onClick={() => leave('/finance/rate-cards')} />
+      {!host.embedded && (
+        <div className="px-3 pt-3 sm:px-4 sm:pt-4">
+          <BackLink onClick={exit} />
+        </div>
+      )}
+
+      <div
+        className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pb-3 sm:px-4 ${host.embedded ? 'pt-3' : 'pt-2'}`}
+      >
+        {/* Embedded, the dialog's title already names the card. */}
+        {!host.embedded && (
+          <h1 className="min-w-0 break-words font-display text-[22px] font-bold tracking-tight text-foreground">
+            {card.name}
+          </h1>
+        )}
+        <span
+          className="min-w-0 break-words font-mono text-[11px] text-muted-foreground"
+          title={card.isGeneric ? undefined : clientNames(card).join(', ') || undefined}
+        >
+          {meta}
+        </span>
+        {routed && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
+            <Button variant="ghost" size="sm" onClick={() => leave(`/finance/rate-cards/${cardId}/test`)}>
+              Test price
+            </Button>
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-2 pb-3 sm:px-4">
-        <h1 className="min-w-0 break-words font-display text-[22px] font-bold tracking-tight text-foreground">
-          {card.name}
-        </h1>
-        <span className="min-w-0 font-mono text-[11px] text-muted-foreground">
-          {`${card.client.name} · ${card.zoneList.name} · ${card.validFrom.slice(0, 10)} → ${card.validTo.slice(0, 10)}`}
-        </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
-          <Button variant="ghost" size="sm" onClick={() => leave(`/finance/rate-cards/${cardId}/test`)}>
-            Test price
-          </Button>
+      {zoneListId === null && (
+        <div
+          role="status"
+          className="mx-3 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-foreground sm:mx-4"
+        >
+          <span>
+            <b>Choose a zone list for this card first.</b> Zones and prices are set against it — pick
+            one for this card on the Rate Cards panel{routed ? '' : ' (Finance → Rate Cards)'}.
+          </span>
+          {routed && (
+            <TextLink onClick={() => leave('/finance/rate-cards')}>Open Rate Cards →</TextLink>
+          )}
         </div>
-      </div>
+      )}
 
       {/* auto-rows-max below xl: stacked steps take their full content height and
           this box scrolls. Plain auto rows in a fixed-height grid squeezed each step
@@ -609,9 +799,11 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
                   }}
                 />
               )}
-              <TextLink onClick={() => leave('/finance/service-levels')}>
-                Manage service levels →
-              </TextLink>
+              {routed && (
+                <TextLink onClick={() => leave('/finance/service-levels')}>
+                  Manage service levels →
+                </TextLink>
+              )}
             </>
           }
         >
@@ -667,9 +859,11 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           n={2}
           title="Freight item"
           footer={
-            <TextLink onClick={() => leave('/finance/freight-items')}>
-              Edit or add freight items →
-            </TextLink>
+            routed ? (
+              <TextLink onClick={() => leave('/finance/freight-items')}>
+                Edit or add freight items →
+              </TextLink>
+            ) : undefined
           }
         >
           <p className="border-b px-3 py-2 text-[11px] text-muted-foreground">
@@ -703,17 +897,24 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
           n={3}
           title="Delivery zone"
           footer={
-            <>
-              {sl && zoneList.isSuccess && (
-                <AddRow label="Add a zone" options={addableZones} onPick={(id) => pickCell({ to: id })} />
-              )}
-              <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
-                Edit zones in {card.zoneList.name} →
-              </TextLink>
-            </>
+            // Nothing at all rather than an empty footer bar (embedded, nothing picked).
+            (sl && zoneList.isSuccess) || (routed && card.zoneList) ? (
+              <>
+                {sl && zoneList.isSuccess && (
+                  <AddRow label="Add a zone" options={addableZones} onPick={(id) => pickCell({ to: id })} />
+                )}
+                {routed && card.zoneList && (
+                  <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
+                    Edit zones in {card.zoneList.name} →
+                  </TextLink>
+                )}
+              </>
+            ) : undefined
           }
         >
-          {!sl ? (
+          {zoneListId === null ? (
+            <Note>No zone list on this card yet, so there are no zones to price.</Note>
+          ) : !sl ? (
             <Note>Pick a service level first.</Note>
           ) : zoneList.isPending ? (
             <Note>Loading zones…</Note>
@@ -726,10 +927,12 @@ function EditorBody({ cardId, card }: { cardId: string; card: RateCardDetailDto 
             </Note>
           ) : zones.length === 0 ? (
             <Note>
-              <span>{card.zoneList.name} has no active zones yet.</span>
-              <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
-                Open the zone list →
-              </TextLink>
+              <span>{card.zoneList?.name ?? 'This zone list'} has no active zones yet.</span>
+              {routed && (
+                <TextLink onClick={() => leave(`/finance/service-zones/${zoneListId}`)}>
+                  Open the zone list →
+                </TextLink>
+              )}
             </Note>
           ) : levelZones.length === 0 ? (
             <Note>No zones priced for {levelName(sl)} yet — add a zone to start.</Note>

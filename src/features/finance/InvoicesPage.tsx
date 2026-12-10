@@ -350,8 +350,9 @@ function NewInvoiceModal({
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   // "Last 24 hours" is a timestamp. Anchored to when the dialog opened (and to
   // each range pick) rather than to every render, because a query key that
-  // moves on every render refetches forever.
-  const [openedAt, setOpenedAt] = useState(() => Date.now());
+  // moves on every render refetches forever. Null while closed, so a reopening
+  // never reuses last time's list.
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
 
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => api.listClients() });
   // Whose inbox this invoice will go to, shown as soon as the customer is picked.
@@ -371,12 +372,14 @@ function NewInvoiceModal({
           ? 'The start date must not be after the end date.'
           : null;
 
-  // Listing is free; nothing here is priced.
+  // Listing is free; nothing here is priced. Keyed to this opening and never
+  // fresh from cache, so each opening loads the list afresh instead of painting
+  // last time's (possibly empty) one while the real one loads.
   const candidates = useQuery({
-    queryKey: ['invoiceCandidates', clientId, dates.from, dates.to],
+    queryKey: ['invoiceCandidates', clientId, dates.from, dates.to, openedAt],
     queryFn: () => api.invoiceCandidates({ clientId, from: dates.from, to: dates.to }),
-    enabled: open && !!clientId && !rangeError,
-    staleTime: 30_000,
+    enabled: open && openedAt !== null && !!clientId && !rangeError,
+    staleTime: 0,
     retry: 1,
   });
 
@@ -387,7 +390,10 @@ function NewInvoiceModal({
   // price, because a rate card may have changed since.
   useEffect(() => {
     setPicked(new Set());
-    if (!open) return;
+    if (!open) {
+      setOpenedAt(null);
+      return;
+    }
     setOpenedAt(Date.now());
     resetPricing();
   }, [open, resetPricing]);
@@ -598,7 +604,8 @@ function NewInvoiceModal({
               {candidates.isFetching ? 'Retrying…' : 'Retry'}
             </Button>
           </div>
-        ) : !candidates.data ? (
+        ) : !candidates.data || (candidates.isFetching && jobs.length === 0) ? (
+          // Never claim "no jobs" from a list that is being replaced.
           <p className="py-6 text-center text-[12px] text-muted-foreground">Loading jobs…</p>
         ) : (
           <JobPicker
@@ -742,8 +749,17 @@ function JobPicker({
                 ) : priced?.ok ? (
                   <>
                     <span className="font-semibold">{money(priced.grandTotal)}</span>
-                    {priced.rateCardId === null && (
-                      <span className="text-[10px] text-muted-foreground">No rate card</span>
+                    {priced.rateCard ? (
+                      <span
+                        className="max-w-full truncate font-sans text-[10px] text-muted-foreground"
+                        title={`Priced from ${priced.rateCard.name}`}
+                      >
+                        {priced.rateCard.name}
+                      </span>
+                    ) : (
+                      priced.rateCardId === null && (
+                        <span className="text-[10px] text-muted-foreground">No rate card</span>
+                      )
                     )}
                   </>
                 ) : priced ? (

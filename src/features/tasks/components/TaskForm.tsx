@@ -305,6 +305,7 @@ export function TaskForm({
           <div className="grid grid-cols-1 gap-2.5 @4xl:grid-cols-2 @4xl:items-start">
           <ClientServicesField
             clientId={pickedClientId}
+            serviceLevelId={v.serviceLevelId || null}
             value={v.additionalServices}
             onChange={(next) =>
               setValue('additionalServices', next, { shouldDirty: true })

@@ -23,6 +23,9 @@
  * search, so the operator has already searched before creating anyone. The
  * server refuses a duplicate phone or name with a 409 whose message says who it
  * belongs to.
+ *
+ * `allowCreate={false}` drops "+ New customer" for screens that only attach an
+ * existing customer (the rate-card panel); nothing else about the list changes.
  */
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -50,6 +53,12 @@ export interface CustomerPickerProps {
   invalid?: boolean;
   /** Read-only: shows the customer with no way to change it. */
   disabled?: boolean;
+  /**
+   * Offers "+ New customer" at the foot of the list (the default). Off where an
+   * existing customer is being attached to something rather than chosen for a
+   * job — a rate card — so nobody is created by accident from an admin screen.
+   */
+  allowCreate?: boolean;
 }
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -95,7 +104,13 @@ interface NewCustomerDraft {
   phone: string;
 }
 
-export function CustomerPicker({ value, onChange, invalid = false, disabled = false }: CustomerPickerProps) {
+export function CustomerPicker({
+  value,
+  onChange,
+  invalid = false,
+  disabled = false,
+  allowCreate = true,
+}: CustomerPickerProps) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -161,9 +176,9 @@ export function CustomerPicker({ value, onChange, invalid = false, disabled = fa
           phoneMatch: c.matchedBy === 'PHONE',
         }))
       : [];
-  /** The customers, then "+ New customer" — always there, always last. */
-  const count = rows.length + 1;
-  const current = Math.min(active, count - 1);
+  /** The customers, then "+ New customer" — always last, and there unless `allowCreate` is off. */
+  const count = rows.length + (allowCreate ? 1 : 0);
+  const current = Math.max(0, Math.min(active, count - 1));
   const newIndex = rows.length;
 
   /** What the list says above its rows, if anything. */
@@ -207,7 +222,7 @@ export function CustomerPicker({ value, onChange, invalid = false, disabled = fa
   const choose = (i: number) => {
     const row = rows[i];
     if (row) pick(row.customer);
-    else startNew();
+    else if (allowCreate) startNew();
   };
 
   const highlight = (i: number) => {
@@ -220,10 +235,11 @@ export function CustomerPicker({ value, onChange, invalid = false, disabled = fa
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      highlight((current + 1) % count);
+      // Only an empty list with "+ New customer" switched off has nothing to move to.
+      if (count > 0) highlight((current + 1) % count);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      highlight((current - 1 + count) % count);
+      if (count > 0) highlight((current - 1 + count) % count);
     } else if (e.key === 'Enter') {
       // Never let it reach whatever form or dialog hosts the picker.
       e.preventDefault();
@@ -330,7 +346,7 @@ export function CustomerPicker({ value, onChange, invalid = false, disabled = fa
               aria-expanded
               aria-controls={listId}
               aria-autocomplete="list"
-              aria-activedescendant={optionId(current)}
+              aria-activedescendant={count > 0 ? optionId(current) : undefined}
               autoComplete="off"
               value={q}
               onChange={(e) => {
@@ -372,16 +388,18 @@ export function CustomerPicker({ value, onChange, invalid = false, disabled = fa
                 ))}
               </div>
             )}
-            <div className={cn(rows.length > 0 && 'border-t border-border')}>
-              <Option
-                id={optionId(newIndex)}
-                active={current === newIndex}
-                onChoose={startNew}
-                onHover={() => setActive(newIndex)}
-              >
-                <span className="font-medium text-primary">+ New customer</span>
-              </Option>
-            </div>
+            {allowCreate && (
+              <div className={cn(rows.length > 0 && 'border-t border-border')}>
+                <Option
+                  id={optionId(newIndex)}
+                  active={current === newIndex}
+                  onChoose={startNew}
+                  onHover={() => setActive(newIndex)}
+                >
+                  <span className="font-medium text-primary">+ New customer</span>
+                </Option>
+              </div>
+            )}
           </div>
         </PopoverContent>
       </Popover>

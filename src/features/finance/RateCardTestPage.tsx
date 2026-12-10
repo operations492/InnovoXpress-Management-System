@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button, Checkbox, Icon, Input, Select } from '@/ui';
-import { api, type RateCardQuoteDto } from '@/lib/api';
+import { api, type RateCardDetailDto, type RateCardQuoteDto } from '@/lib/api';
 import { printReceipt, receiptHtml, type ReceiptMeta } from './rateCardReceipt';
 import { businessTodayISO } from '@/domain/businessTime';
 
@@ -26,6 +26,25 @@ const money = (n: number) =>
   n.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const today = () => businessTodayISO();
+
+/** "Name · customers · zone list · dates" — customers left out when a card has none. */
+function cardMeta(card: RateCardDetailDto): string {
+  // `?? []`: a backend one deploy behind sends a single `client`, no `clients`.
+  const names = (card.clients ?? []).map((c) => c.name);
+  const who = card.isGeneric
+    ? 'Generic — applies to every customer without a matching card'
+    : names.length > 3
+      ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more`
+      : names.join(', ');
+  return [
+    card.name,
+    who,
+    card.zoneList?.name ?? 'No zone list',
+    `${card.validFrom.slice(0, 10)} → ${card.validTo.slice(0, 10)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -148,7 +167,9 @@ export function RateCardTestPage() {
 
   // The pickup box is context; only a destination and a level are needed to get
   // a price. Wait for the level's additional services so a tick is never dropped mid-load.
-  const ready = delivery.trim() && serviceLevelId && !services.isLoading;
+  // A card with no zone list has nothing to price against.
+  const noZoneList = card.data?.zoneList === null;
+  const ready = delivery.trim() && serviceLevelId && !services.isLoading && !noZoneList;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -167,11 +188,28 @@ export function RateCardTestPage() {
           Test price
         </h1>
         <span className="min-w-0 break-words font-mono text-[11px] text-muted-foreground">
-          {card.data
-            ? `${card.data.name} · ${card.data.client.name} · ${card.data.zoneList.name} · ${card.data.validFrom.slice(0, 10)} → ${card.data.validTo.slice(0, 10)}`
-            : 'Loading…'}
+          {card.data ? cardMeta(card.data) : 'Loading…'}
         </span>
       </div>
+
+      {noZoneList && (
+        <div
+          role="status"
+          className="mx-3 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-foreground sm:mx-4"
+        >
+          <span>
+            <b>Choose a zone list for this card first.</b> Postcodes are matched to zones on it —
+            pick one for this card on the Rate Cards panel.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate('/finance/rate-cards')}
+            className="font-mono text-[11px] text-primary hover:underline max-sm:min-h-9"
+          >
+            Open Rate Cards →
+          </button>
+        </div>
+      )}
 
       <div className="grid min-h-0 flex-1 gap-4 overflow-auto p-3 sm:p-4 lg:grid-cols-2">
         {/* ------------------------------------------------------- the job */}
