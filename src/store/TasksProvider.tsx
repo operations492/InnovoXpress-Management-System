@@ -36,7 +36,7 @@ interface TasksStore {
   error: Error | null;
   assign: (ids: string[], driverId: string) => void;
   unassign: (id: string) => void;
-  changeStatus: (id: string, status: TaskStatus) => void;
+  changeStatus: (id: string, status: TaskStatus) => Promise<void>;
   create: (values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
   update: (id: string, values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
   assigning: boolean;
@@ -123,7 +123,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
         if (first) assignM.mutate({ id: first, driverId });
       },
       unassign: (id) => unassignM.mutate(id),
-      changeStatus: (id, status) => statusM.mutate({ id, status }),
+      changeStatus: async (id, status) => {
+        await statusM.mutateAsync({ id, status });
+      },
 
       create: async (values, items) => {
         const dto = await createM.mutateAsync({ values, items });

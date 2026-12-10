@@ -12,7 +12,7 @@ import { useTasksStore } from '@/store/TasksProvider';
 import { useToast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
 import { MappingError } from '@/domain/mappers';
-import type { TaskStatus } from '@/domain/status';
+import { FILTER_STATUS_LABELS, type TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { Task, TaskItem } from '@/domain/types';
 
@@ -46,8 +46,19 @@ export function useTaskActions() {
         store.assign(ids, driverId);
       },
       unassign: (id: string) => store.unassign(id),
-      changeStatus: (id: string, status: TaskStatus) => {
-        store.changeStatus(id, status);
+      /*
+       * Reports the server's answer. Setting At Pickup / At Delivery here is how
+       * dispatch marks an arrival the driver could not (outside the GPS radius,
+       * no pin) — the server notes "Marked by dispatch" in the history — so a
+       * refusal must not pass silently.
+       */
+      changeStatus: async (id: string, status: TaskStatus): Promise<void> => {
+        try {
+          await store.changeStatus(id, status);
+          flash(`Status changed to ${FILTER_STATUS_LABELS[status]}`);
+        } catch (e) {
+          flash(`Could not change status: ${reason(e)}`);
+        }
       },
       create: async (values: TaskFormValues, items: TaskItem[]): Promise<Task | null> => {
         try {
