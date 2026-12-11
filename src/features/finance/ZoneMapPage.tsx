@@ -20,10 +20,31 @@ import '@geoman-io/leaflet-geoman-free';
 import 'leaflet/dist/leaflet.css';
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Checkbox, Icon } from '@/ui';
+import { Button, Checkbox, ConfirmDialog, Icon } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type ZoneGeoJson, type ZoneShapePreviewDto } from '@/lib/api';
+import {
+  codesInPreview,
+  conflictCodes,
+  mapCodesOf,
+  removalPrompt,
+  savedCodesRemoved,
+  ticksForEdit,
+  ticksForStored,
+} from './zoneMapTicks';
+
+/**
+ * One preview request, carrying why it ran — the stored shape was opened, or
+ * the shape was edited — so its answer is ticked by the right rule. `saved` is
+ * the zone's map codes at the moment the request was made.
+ */
+interface LookRequest {
+  geojson: ZoneGeoJson;
+  mode: 'stored' | 'edit';
+  seq: number;
+  saved: string[];
+}
 
 const CANADA_CENTER: [number, number] = [49.5, -89];
 
@@ -157,6 +178,17 @@ export function ZoneMapPage() {
   const mapRef = useRef<LeafletMap | null>(null);
   /** The zone whose stored shape has already been previewed once. */
   const previewedFor = useRef<string | null>(null);
+  /** The preview on screen, readable from a mutation callback without a stale closure. */
+  const previewRef = useRef<ZoneShapePreviewDto | null>(null);
+  /** Numbers preview requests, so a slow answer about an older shape is ignored. */
+  const lookSeq = useRef(0);
+  /** Saved postcodes a Save would remove, while the operator is asked about it. */
+  const [removing, setRemoving] = useState<string[] | null>(null);
+
+  const showPreview = (p: ZoneShapePreviewDto | null) => {
+    previewRef.current = p;
+    setPreview(p);
+  };
 
   const list = useQuery({
     queryKey: ['zoneList', bookId],
@@ -187,36 +219,68 @@ export function ZoneMapPage() {
     setDrawn(null);
     drawnRef.current = null;
     setEdited(false);
-    setPreview(null);
+    showPreview(null);
     setTicked(new Set());
+    // Anything still in flight describes a shape that is gone.
+    lookSeq.current++;
 
     const saved = detail.data?.shape?.geojson ?? null;
     if (reload && saved && selectedId) {
       previewedFor.current = selectedId;
-      look.mutate(saved);
+      lookAt(saved, 'stored');
     } else {
       previewedFor.current = null;
     }
   };
 
   const look = useMutation({
-    mutationFn: (g: ZoneGeoJson) => api.previewZoneShape(bookId, selectedId as string, g),
-    onSuccess: (res) => {
-      setPreview(res);
-      // Whole FSAs start ticked; clipped ones are the operator's decision.
-      setTicked(new Set(res.inside.map((f) => f.code)));
+    mutationFn: (req: LookRequest) =>
+      api.previewZoneShape(bookId, selectedId as string, req.geojson),
+    onSuccess: (res, req) => {
+      if (req.seq !== lookSeq.current) return;
+      const shown = codesInPreview(previewRef.current);
+      showPreview(res);
+      const blocked = conflictCodes(res);
+      // Opening a zone ticks the codes it already has saved, and after an edit
+      // every code keeps its tick while new ones start ticked if whole or saved.
+      if (req.mode === 'stored') {
+        setTicked(
+          ticksForStored({ previewCodes: codesInPreview(res), savedMapCodes: req.saved, blocked }),
+        );
+      } else {
+        setTicked((prev) =>
+          ticksForEdit({
+            prevShown: shown,
+            prevTicked: prev,
+            inside: res.inside.map((f) => f.code),
+            partial: res.partial.map((f) => f.code),
+            savedMapCodes: req.saved,
+            blocked,
+          }),
+        );
+      }
     },
-    onError: (e) => {
+    onError: (e, req) => {
+      if (req.seq !== lookSeq.current) return;
       /*
        * Keep the drawing: losing an operator's work because one request failed
        * is worse than showing it with no codes. The ticks go, so Save is
        * disabled until a preview succeeds and the codes are real again.
        */
-      setPreview(null);
+      showPreview(null);
       setTicked(new Set());
       flash(reason(e));
     },
   });
+
+  /** Ask which postcodes a shape covers, and say why it is being asked. */
+  const lookAt = (geojson: ZoneGeoJson, mode: LookRequest['mode']) =>
+    look.mutate({
+      geojson,
+      mode,
+      seq: ++lookSeq.current,
+      saved: mapCodesOf(detail.data?.codes),
+    });
 
   const save = useMutation({
     mutationFn: () =>
@@ -256,9 +320,10 @@ export function ZoneMapPage() {
     drawnRef.current = g;
     setDrawn(g);
     setEdited(true);
-    if (g) look.mutate(g);
+    if (g) lookAt(g, 'edit');
     else {
-      setPreview(null);
+      lookSeq.current++;
+      showPreview(null);
       setTicked(new Set());
     }
   };
@@ -301,7 +366,7 @@ export function ZoneMapPage() {
     const saved = detail.data?.shape?.geojson ?? null;
     if (!selectedId || !saved || edited || previewedFor.current === selectedId) return;
     previewedFor.current = selectedId;
-    look.mutate(saved);
+    lookAt(saved, 'stored');
     // Once per zone, when its stored shape is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, detail.data?.shape?.updatedAt]);
@@ -332,6 +397,13 @@ export function ZoneMapPage() {
     });
 
   const conflicting = new Set((preview?.conflicts ?? []).map((c) => c.code));
+
+  /** Save, but ask first when the ticks would drop postcodes this zone already has. */
+  const requestSave = () => {
+    const removed = savedCodesRemoved({ savedMapCodes: mapCodesOf(detail.data?.codes), ticked });
+    if (removed.length > 0) setRemoving(removed);
+    else save.mutate();
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -471,7 +543,7 @@ export function ZoneMapPage() {
                         variant="primary"
                         size="sm"
                         disabled={save.isPending || ticked.size === 0}
-                        onClick={() => save.mutate()}
+                        onClick={requestSave}
                       >
                         Save {ticked.size} codes
                       </Button>
@@ -563,6 +635,16 @@ export function ZoneMapPage() {
           <Icon name="navigation" size={12} /> Pick a zone on the left before drawing.
         </p>
       )}
+
+      <ConfirmDialog
+        open={removing !== null}
+        title="Remove saved postcodes?"
+        body={removalPrompt(removing ?? [])}
+        confirmLabel="Continue"
+        busy={save.isPending}
+        onConfirm={() => save.mutate(undefined, { onSettled: () => setRemoving(null) })}
+        onCancel={() => setRemoving(null)}
+      />
     </div>
   );
 }
