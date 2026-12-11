@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allTicked,
   codesInPreview,
   conflictCodes,
   mapCodesOf,
   removalPrompt,
   savedCodesRemoved,
+  setAllTicked,
   ticksForEdit,
   ticksForStored,
 } from '../zoneMapTicks';
@@ -162,5 +164,64 @@ describe('preview readers and the prompt', () => {
     expect(removalPrompt(ten)).toBe(
       'This removes 10 saved postcodes: M0A, M1A, M2A, M3A, M4A, M5A, M6A, M7A, +2 more. Continue?',
     );
+  });
+});
+
+describe('setAllTicked — one area’s Tick all / Untick all', () => {
+  it('tick all ticks the area’s free codes and never a code another zone owns', () => {
+    const next = setAllTicked({
+      ticked: new Set<string>(),
+      codes: ['M5V', 'M5J', 'M5H'],
+      blocked: ['M5J'],
+      on: true,
+    });
+    expect(sorted(next)).toEqual(['M5H', 'M5V']);
+  });
+
+  it('tick all leaves codes outside the area as they were', () => {
+    const next = setAllTicked({
+      ticked: new Set(['M4C']), // another area's tick
+      codes: ['M5V', 'M5J'],
+      blocked: [],
+      on: true,
+    });
+    expect(sorted(next)).toEqual(['M4C', 'M5J', 'M5V']);
+  });
+
+  it('untick all removes only that area’s codes and keeps another area’s ticks', () => {
+    const next = setAllTicked({
+      ticked: new Set(['M5V', 'M5J', 'M4C', 'M4E']),
+      codes: ['M5V', 'M5J'],
+      blocked: [],
+      on: false,
+    });
+    expect(sorted(next)).toEqual(['M4C', 'M4E']);
+  });
+
+  it('returns a new set and leaves the one it was given alone', () => {
+    const before = new Set(['M5V']);
+    const next = setAllTicked({ ticked: before, codes: ['M5V'], blocked: [], on: false });
+    expect(next).not.toBe(before);
+    expect(sorted(before)).toEqual(['M5V']);
+  });
+});
+
+describe('allTicked', () => {
+  it('ignores codes another zone owns', () => {
+    expect(
+      allTicked({ ticked: new Set(['M5V', 'M5H']), codes: ['M5V', 'M5J', 'M5H'], blocked: ['M5J'] }),
+    ).toBe(true);
+  });
+
+  it('is false while a free code is unticked', () => {
+    expect(allTicked({ ticked: new Set(['M5V']), codes: ['M5V', 'M5H'], blocked: [] })).toBe(false);
+  });
+
+  it('is false for an area whose only codes are owned by another zone', () => {
+    expect(allTicked({ ticked: new Set<string>(), codes: ['M5J'], blocked: ['M5J'] })).toBe(false);
+  });
+
+  it('is false for an area with no codes', () => {
+    expect(allTicked({ ticked: new Set(['M5V']), codes: [], blocked: [] })).toBe(false);
   });
 });

@@ -92,6 +92,49 @@ export function ticksForEdit({
   return out;
 }
 
+/**
+ * One area's "Tick all" / "Untick all". On ticks every code under the area that
+ * another zone does not own; off unticks every code under it. Codes outside
+ * `codes` — another area's — keep whatever tick they had.
+ */
+export function setAllTicked({
+  ticked,
+  codes,
+  blocked,
+  on,
+}: {
+  ticked: ReadonlySet<string>;
+  codes: Codes;
+  blocked: Codes;
+  on: boolean;
+}): Set<string> {
+  const no = new Set(blocked);
+  const next = new Set(ticked);
+  for (const code of codes) {
+    if (!on) next.delete(code);
+    else if (!no.has(code)) next.add(code);
+  }
+  return next;
+}
+
+/**
+ * Whether every code under an area that is free to tick is ticked. Codes another
+ * zone owns are ignored; an area with nothing free to tick is never "all ticked".
+ */
+export function allTicked({
+  ticked,
+  codes,
+  blocked,
+}: {
+  ticked: ReadonlySet<string>;
+  codes: Codes;
+  blocked: Codes;
+}): boolean {
+  const no = new Set(blocked);
+  const free = [...codes].filter((code) => !no.has(code));
+  return free.length > 0 && free.every((code) => ticked.has(code));
+}
+
 /** Saved map codes a Save with these ticks would delete, sorted. */
 export function savedCodesRemoved({
   savedMapCodes,

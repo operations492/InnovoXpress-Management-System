@@ -25,11 +25,13 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { api, type ZoneGeoJson, type ZoneShapePreviewDto } from '@/lib/api';
 import {
+  allTicked,
   codesInPreview,
   conflictCodes,
   mapCodesOf,
   removalPrompt,
   savedCodesRemoved,
+  setAllTicked,
   ticksForEdit,
   ticksForStored,
 } from './zoneMapTicks';
@@ -398,6 +400,25 @@ export function ZoneMapPage() {
 
   const conflicting = new Set((preview?.conflicts ?? []).map((c) => c.code));
 
+  type AreaCodes = ReadonlyArray<{ code: string }>;
+  const codesOf = (codes: AreaCodes) => codes.map((f) => f.code);
+
+  /** Every postcode under this area that is free to tick is ticked; locked ones don't count. */
+  const areaFull = (codes: AreaCodes) =>
+    allTicked({ ticked, codes: codesOf(codes), blocked: conflicting });
+
+  /**
+   * "Tick all" / "Untick all" for one area. Only its own free codes move; locked
+   * codes are never ticked and other areas' ticks are left as they are. Removing
+   * saved codes this way still meets the Save confirmation.
+   */
+  const tickArea = (codes: AreaCodes) =>
+    setTicked((prev) => {
+      const list = codesOf(codes);
+      const on = !allTicked({ ticked: prev, codes: list, blocked: conflicting });
+      return setAllTicked({ ticked: prev, codes: list, blocked: conflicting, on });
+    });
+
   /** Save, but ask first when the ticks would drop postcodes this zone already has. */
   const requestSave = () => {
     const removed = savedCodesRemoved({ savedMapCodes: mapCodesOf(detail.data?.codes), ticked });
@@ -492,6 +513,16 @@ export function ZoneMapPage() {
                             <span className="font-mono text-[10px] text-muted-foreground">
                               {a.codes.length}
                             </span>
+                            {a.codes.some((f) => !conflicting.has(f.code)) && (
+                              <button
+                                type="button"
+                                aria-label={`${areaFull(a.codes) ? 'Untick' : 'Tick'} all postcodes in area ${a.part}`}
+                                onClick={() => tickArea(a.codes)}
+                                className="min-h-9 shrink-0 px-1 font-mono text-[10px] text-muted-foreground hover:text-foreground sm:min-h-0"
+                              >
+                                {areaFull(a.codes) ? 'Untick all' : 'Tick all'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`Zoom to area ${a.part}`}
