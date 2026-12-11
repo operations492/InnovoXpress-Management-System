@@ -220,7 +220,7 @@ export function ZoneMapPage() {
 
   const save = useMutation({
     mutationFn: () =>
-      api.saveZoneShape(bookId, selectedId as string, drawn as ZoneGeoJson, [...ticked]),
+      api.saveZoneShape(bookId, selectedId as string, working as ZoneGeoJson, [...ticked]),
     onSuccess: (res) => {
       // The shape is about to come back welded, so let the effect preview that.
       resetEdits(false);

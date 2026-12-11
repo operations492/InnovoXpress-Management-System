@@ -230,8 +230,8 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
         <div className="flex flex-col gap-4">
           <Card title="Time Window">
             <DetailRow label="Task Created">{dash(task.createdTime)}</DetailRow>
-            <DetailRow label="Complete After">{dash(task.pickupAfter)}</DetailRow>
-            <DetailRow label="Complete Before">{dash(task.deliverBefore)}</DetailRow>
+            <DetailRow label="Pickup after">{dash(task.pickupAfter)}</DetailRow>
+            <DetailRow label="Deliver before">{dash(task.deliverBefore)}</DetailRow>
           </Card>
 
           <OrderDocumentsCard consignmentId={task.id} status={task.status} />
