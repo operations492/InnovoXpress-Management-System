@@ -240,11 +240,10 @@ describe('PriceTab — rate terms', () => {
 
   it('on a quoted job, the charged amount follows only the side the row is charged from', () => {
     const { onSave } = renderTab(quotedLine());
-    const distance = screen.getByText('Distance').closest('tr') as HTMLElement;
 
     // Card terms move; Distance is charged from the quote, so it stays put.
     type('Free km (rate card)', '6');
-    expect(within(distance).getByRole('textbox', { name: 'Distance' })).toHaveValue('50.40');
+    expect(screen.getByTestId('terms-amount-distance')).toHaveTextContent('50.40');
     expect(
       screen.getByText('Rate card after save: First 6 km free · 12.4 km − 6 km = 6.4 km × $5.00/km = $32.00'),
     ).toBeInTheDocument();
@@ -264,39 +263,48 @@ describe('PriceTab — rate terms', () => {
     });
   });
 
-  it('holds Save when an amount is typed for a row the server would set aside beside new terms', () => {
-    const { onSave } = renderTab(quotedLine());
-    const distance = screen.getByText('Distance').closest('tr') as HTMLElement;
+  it('never offers Distance or Waiting a typed amount, and saves Base without them', () => {
+    for (const line of [lineOf(), quotedLine()]) {
+      const { onSave } = renderTab(line);
+      expect(screen.queryByRole('textbox', { name: 'Distance' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Waiting' })).toBeNull();
+      expect(screen.getByRole('textbox', { name: 'Base' })).toHaveValue('100.00');
+      expect(screen.getByTestId('terms-amount-distance')).toHaveTextContent('50.40');
+      expect(screen.getByTestId('terms-amount-waiting')).toHaveTextContent('360.00');
 
-    // Card terms move; Distance is charged from the quote, so its amount stays typeable —
-    // but the server drops a Distance amount that arrives with terms.
-    type('Free km (rate card)', '6');
-    fireEvent.change(within(distance).getByRole('textbox', { name: 'Distance' }), {
-      target: { value: '55.00' },
-    });
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      "Distance: save the term changes first, then change this amount — the two can't be saved together.",
-    );
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-
-    // The terms put back, the amount saves on its own.
-    type('Free km (rate card)', '5');
-    expect(screen.queryByRole('alert')).toBeNull();
-    save();
-    const body = onSave.mock.calls[0][0];
-    expect(body.distanceAmount).toBe(55);
-    expect(body).not.toHaveProperty('rateTerms');
+      type('Base', '110.00');
+      save();
+      expect(onSave.mock.calls[0][0]).toEqual({ baseAmount: 110 });
+      cleanup();
+    }
   });
 
-  it('leaves an unmeasured row typeable and sends its amount, since terms cannot work it out', () => {
+  it('a new price per km moves the Distance amount, and Save sends the terms but no amount', () => {
+    const { onSave } = renderTab(lineOf());
+    type('Price per km (rate card)', '7');
+
+    // (12.4 − 4) km × $7 = $58.80, worked out live from the typed term.
+    expect(screen.getByTestId('terms-amount-distance')).toHaveTextContent('58.80');
+    expect(screen.queryByRole('textbox', { name: 'Distance' })).toBeNull();
+
+    save();
+    const body = onSave.mock.calls[0][0];
+    expect(body).toEqual({
+      rateTerms: { card: { freeKm: 4, ratePerKm: 7, freeWaitMinutes: 7, waitRatePerMinute: 10 } },
+    });
+    expect(body).not.toHaveProperty('distanceAmount');
+    expect(body).not.toHaveProperty('waitingAmount');
+  });
+
+  it('keeps an unmeasured row at its saved amount, with nothing to type and no amount sent', () => {
     const { onSave } = renderTab(lineOf({ distanceKm: null }));
     type('Free km (rate card)', '5');
     // No distance to work from: the server keeps the row's amount, so no $0.00 preview.
-    expect(screen.queryByTestId('terms-amount-distance')).toBeNull();
-    type('Distance', '30.00');
+    expect(screen.getByTestId('terms-amount-distance')).toHaveTextContent('50.40');
+    expect(screen.queryByRole('textbox', { name: 'Distance' })).toBeNull();
     save();
     const body = onSave.mock.calls[0][0];
-    expect(body.distanceAmount).toBe(30);
+    expect(body).not.toHaveProperty('distanceAmount');
     expect(body).not.toHaveProperty('waitingAmount');
     expect(body.rateTerms).toEqual({
       card: { freeKm: 5, ratePerKm: 6, freeWaitMinutes: 7, waitRatePerMinute: 10 },
@@ -308,7 +316,7 @@ describe('PriceTab — rate terms', () => {
     type('Free km (rate card)', '9');
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByRole('textbox', { name: 'Free km (rate card)' })).toHaveValue('4');
-    expect(screen.getByRole('textbox', { name: 'Distance' })).toHaveValue('50.40');
+    expect(screen.getByTestId('terms-amount-distance')).toHaveTextContent('50.40');
   });
 });
 

@@ -604,12 +604,12 @@ describe('InvoicePricePanel — rates, drafts and the save bar', () => {
     expect(within(rowOf('Distance')).getByRole('button', { name: 'Use card price' })).toBeEnabled();
   });
 
-  it('a carriage change sends the carriage rows together and nothing else', () => {
+  it('a carriage change sends Base alone — Distance and Waiting follow their terms', () => {
     const { onSave } = renderPanel();
 
     fireEvent.change(screen.getByLabelText('Base'), { target: { value: '90' } });
     fireEvent.click(saveButton()!);
-    expect(onSave.mock.calls[0][0]).toStrictEqual({ baseAmount: 90, distanceAmount: 12.5 });
+    expect(onSave.mock.calls[0][0]).toStrictEqual({ baseAmount: 90 });
   });
 
   it('a price line added by hand is saved with the services, and needs a name', () => {
