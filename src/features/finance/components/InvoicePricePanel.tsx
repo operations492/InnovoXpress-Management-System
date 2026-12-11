@@ -171,9 +171,8 @@ export function InvoicePricePanel({
             <span className="truncate font-mono text-[16px] font-semibold text-foreground">
               {line.consignment.orderNo}
             </span>
-            {line.rateCard ? (
-              // The card that priced the job, by name (Generic included), and
-              // the way into it. Shrinks to an ellipsis in a narrow pane.
+            {line.rateCard && line.rateCardPriced !== false ? (
+              // The card recorded for the job opens on click, blue when it priced the job and amber when it priced nothing, so the missing rate can be added there.
               <button
                 type="button"
                 title="Open this rate card"
@@ -183,6 +182,19 @@ export function InvoicePricePanel({
                 <Chip tone="level" className="min-w-0 max-w-full cursor-pointer hover:brightness-95">
                   <Icon name="receipt" size={12} className="shrink-0" />
                   <span className="truncate">{`Rate card: ${line.rateCard.name}`}</span>
+                </Chip>
+              </button>
+            ) : line.rateCard && line.rateCardPriced === false ? (
+              <button
+                type="button"
+                title={`Open the ${line.rateCard.name} rate card to add the missing price`}
+                onClick={() => setCardOpen(true)}
+                className="min-w-0 max-w-full rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <Chip tone="amber" className="min-w-0 max-w-full cursor-pointer hover:brightness-95">
+                  <span className="truncate">
+                    {`No card price · ${line.rateCardProblem ?? `${line.rateCard.name} has no price for this job`}`}
+                  </span>
                 </Chip>
               </button>
             ) : (

@@ -1803,8 +1803,12 @@ export interface InvoiceLineDto {
     serviceLevel: { id: string; name: string } | null;
   };
   rateCardId: string | null;
-  /** The card that priced this line (may be the Generic card), or null when none did. */
+  /** The card recorded for this line: the one that priced it (may be Generic), or the customer's card when no card could. */
   rateCard: InvoiceRateCardRefDto | null;
+  /** True only when `rateCard` actually priced the job. */
+  rateCardPriced: boolean;
+  /** Why `rateCard` priced nothing (e.g. "Apple Express has no rate for Car - Generic"), else null. */
+  rateCardProblem: string | null;
   /** True when the card that would price this job today differs from the one on the line. */
   cardChanged: boolean;
   /** The distance and waiting terms each side was priced on; `quote` only on quoted jobs. */
