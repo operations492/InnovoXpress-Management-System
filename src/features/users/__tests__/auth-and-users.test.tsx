@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProviders } from '@/app/providers';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -142,6 +142,78 @@ describe('the Users tab', () => {
       </AppProviders>,
     );
     expect(await screen.findByLabelText(/signed in as Operations/i)).toBeTruthy();
+  });
+});
+
+describe('the Finance menu', () => {
+  it('is not offered to an operator, and Clients is not a top-level tab either', async () => {
+    stubApi('operator');
+    render(
+      <AppProviders>
+        <TopNav />
+      </AppProviders>,
+    );
+    await screen.findByRole('button', { name: 'Consignments' });
+    expect(screen.queryByRole('button', { name: /^Finance/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clients' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Users' })).toBeNull();
+  });
+
+  it('leaves Finance, Clients and Users out of an operator’s phone menu', async () => {
+    const user = userEvent.setup();
+    stubApi('operator');
+    render(
+      <AppProviders>
+        <TopNav />
+      </AppProviders>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Menu' }));
+
+    // The phone menu still works for an operator — it just has no Finance section.
+    expect(await screen.findByRole('menuitem', { name: 'Consignments' })).toBeTruthy();
+    expect(screen.queryByText('Finance')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Clients' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Rate Cards' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Users' })).toBeNull();
+  });
+
+  it('is offered to an admin, with Clients inside it rather than as its own tab', async () => {
+    const user = userEvent.setup();
+    stubApi('admin');
+    render(
+      <AppProviders>
+        <TopNav />
+      </AppProviders>,
+    );
+    const finance = await screen.findByRole('button', { name: /^Finance/ });
+    // Clients moved under Finance: no top-level tab, and nothing until the menu opens.
+    expect(screen.queryByRole('button', { name: 'Clients' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Clients' })).toBeNull();
+
+    await user.click(finance);
+
+    const items = await screen.findAllByRole('menuitem');
+    expect(items[0]).toHaveTextContent('Clients');
+    expect(screen.getByRole('menuitem', { name: 'Rate Cards' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Invoices' })).toBeTruthy();
+  });
+
+  it('puts Clients under Finance in an admin’s phone menu too', async () => {
+    const user = userEvent.setup();
+    stubApi('admin');
+    render(
+      <AppProviders>
+        <TopNav />
+      </AppProviders>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Menu' }));
+
+    // Scoped to the open menu: the desktop Finance trigger also reads "Finance".
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Finance')).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Clients' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Rate Cards' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Users' })).toBeTruthy();
   });
 });
 
