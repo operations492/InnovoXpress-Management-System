@@ -234,7 +234,12 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
             <DetailRow label="Complete Before">{dash(task.deliverBefore)}</DetailRow>
           </Card>
 
-          <OrderDocumentsCard consignmentId={task.id} status={task.status} />
+          <OrderDocumentsCard
+            consignmentId={task.id}
+            status={task.status}
+            clientId={task.clientId}
+            clientName={task.merchant}
+          />
 
           <Card title="Task History">
             <div className="flex flex-col gap-2.5">
