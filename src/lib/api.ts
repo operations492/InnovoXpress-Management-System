@@ -454,20 +454,6 @@ export interface DriverLatestDto {
   recordedAt: string;
 }
 
-/** GET /api/drivers/:id/trail — points are OLDEST FIRST, ready for a polyline. */
-export interface TrailDto {
-  driver: { id: string; name: string };
-  retentionDays: number;
-  count: number;
-  data: Array<{
-    lat: number;
-    lng: number;
-    accuracyM: number | null;
-    recordedAt: string;
-    consignmentId: string | null;
-  }>;
-}
-
 export interface ConsignmentDto {
   id: string;
   orderNo: string;
@@ -1313,14 +1299,6 @@ export const api = {
    * "no location yet" signal, not an error.
    */
   driverLatest: () => get<{ data: DriverLatestDto[] }>('/api/drivers/locations/latest'),
-
-  /** The path taken, oldest first. Points carry `consignmentId` for filtering. */
-  driverTrail: (id: string, params: { from?: string; to?: string; limit?: number } = {}) => {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, String(v));
-    const q = qs.toString();
-    return get<TrailDto>(`/api/drivers/${id}/trail${q ? `?${q}` : ''}`);
-  },
 
   /* --- chat ------------------------------------------------------- */
 
