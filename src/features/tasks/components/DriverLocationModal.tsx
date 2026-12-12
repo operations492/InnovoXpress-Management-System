@@ -11,7 +11,8 @@
  *
  * The map frames its pins once, when it mounts. A poll moves the driver's marker
  * but never the view — re-fitting on every tick undid whatever pan or zoom the
- * operator had just made. "Recentre" re-frames on demand.
+ * operator had just made. "Recentre" re-frames on demand; Driver / Pickup /
+ * Drop-off centre on that one point.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
@@ -30,6 +31,9 @@ export interface DriverLocationModalProps {
 }
 
 type LatLng = [number, number];
+/** What the view was last asked to show: every pin, or one of them. */
+type FocusTarget = 'all' | 'driver' | 'pickup' | 'drop';
+type Focus = { target: FocusTarget; nonce: number };
 
 /** How often "12s ago" and the live/stale test are re-evaluated. */
 const CLOCK_MS = 15_000;
@@ -50,8 +54,11 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
     return () => clearInterval(id);
   }, []);
 
-  // Bumped by "Recentre"; FitToContent re-frames when it changes and at no other time.
-  const [fitNonce, setFitNonce] = useState(0);
+  // Bumped by "Recentre" (frame every pin) or a Driver / Pickup / Drop-off button
+  // (centre on that point); FitToContent moves the view when it changes and at no
+  // other time.
+  const [focus, setFocus] = useState<Focus>({ target: 'all', nonce: 0 });
+  const focusOn = (target: FocusTarget) => setFocus((f) => ({ target, nonce: f.nonce + 1 }));
 
   if (!task) return null;
 
@@ -86,7 +93,10 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
           isLoading={isLoading}
           now={now}
           error={error}
-          onRecentre={showMap ? () => setFitNonce((n) => n + 1) : undefined}
+          onRecentre={showMap ? () => focusOn('all') : undefined}
+          centreOn={
+            showMap ? { driver: !!driver, pickup: !!pickup, drop: !!drop, go: focusOn } : undefined
+          }
         />
 
         {isLoading ? (
@@ -108,7 +118,7 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
               !!latest &&
               (now - new Date(latest.recordedAt).getTime()) / 1000 > POSITION_LIVE_SECONDS
             }
-            fitNonce={fitNonce}
+            focus={focus}
           />
         )}
 
@@ -132,7 +142,7 @@ function LiveMap({
   accuracyM,
   headingDeg,
   stale,
-  fitNonce,
+  focus,
 }: {
   pickup: LatLng | null;
   drop: LatLng | null;
@@ -141,7 +151,7 @@ function LiveMap({
   headingDeg: number | null;
   /** Older than the live threshold: the pin stops pulsing and greys, matching "Last seen". */
   stale: boolean;
-  fitNonce: number;
+  focus: Focus;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
 
@@ -186,7 +196,7 @@ function LiveMap({
             attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
-          <FitToContent anchors={anchors} nonce={fitNonce} />
+          <FitToContent anchors={anchors} focus={focus} points={{ driver, pickup, drop }} />
 
           {pickup && <Marker position={pickup} icon={placeIcon('#45455C', 'P')} />}
           {drop && <Marker position={drop} icon={placeIcon('#4B3FCF', 'D')} />}
@@ -215,6 +225,7 @@ function StatusStrip({
   now,
   error,
   onRecentre,
+  centreOn,
 }: {
   task: Task;
   latest: { recordedAt: string } | null;
@@ -224,6 +235,13 @@ function StatusStrip({
   error: Error | null;
   /** Shown only while there is a map to re-frame. */
   onRecentre?: () => void;
+  /** Driver / Pickup / Drop-off; each is disabled when that point has no location. */
+  centreOn?: {
+    driver: boolean;
+    pickup: boolean;
+    drop: boolean;
+    go: (target: Exclude<FocusTarget, 'all'>) => void;
+  };
 }) {
   if (error) {
     return (
@@ -274,9 +292,30 @@ function StatusStrip({
       )}
 
       {onRecentre && (
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={onRecentre}>
-          Recentre
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onRecentre} title="Show every pin">
+            Recentre
+          </Button>
+          {centreOn &&
+            (
+              [
+                ['driver', 'Driver', 'No location from the driver'],
+                ['pickup', 'Pickup', 'The pickup has no map pin'],
+                ['drop', 'Drop-off', 'The drop-off has no map pin'],
+              ] as const
+            ).map(([target, label, missing]) => (
+              <Button
+                key={target}
+                variant="ghost"
+                size="sm"
+                disabled={!centreOn[target]}
+                title={centreOn[target] ? `Centre the map on the ${label.toLowerCase()}` : missing}
+                onClick={() => centreOn.go(target)}
+              >
+                {label}
+              </Button>
+            ))}
+        </div>
       )}
     </div>
   );
@@ -331,11 +370,22 @@ const coord = (
 // how an operator learns to distrust both.
 
 /**
- * Frames the anchors when the map mounts and whenever `nonce` changes — never
- * because a poll moved a coordinate.
+ * Frames every anchor when the map mounts, and on each focus request either
+ * frames them all ("Recentre") or centres on one point (Driver / Pickup /
+ * Drop-off) — never because a poll moved a coordinate.
  */
-function FitToContent({ anchors, nonce }: { anchors: LatLng[]; nonce: number }) {
+function FitToContent({
+  anchors,
+  focus,
+  points,
+}: {
+  anchors: LatLng[];
+  focus: Focus;
+  points: { driver: LatLng | null; pickup: LatLng | null; drop: LatLng | null };
+}) {
   const map = useMap();
+  // The first frame is always "everything", whatever was last asked for.
+  const mounted = useRef(false);
 
   useEffect(() => {
     // Re-measure in case the dialog settled after the map was created, then fire
@@ -343,14 +393,20 @@ function FitToContent({ anchors, nonce }: { anchors: LatLng[]; nonce: number }) 
     // not move them.
     map.invalidateSize();
     map.fire('viewreset');
-    if (anchors.length === 1) {
+    const target = mounted.current ? focus.target : 'all';
+    mounted.current = true;
+    // Read at click time, so "Driver" goes to where the driver is now.
+    const one = target === 'all' ? null : points[target];
+    if (one) {
+      map.setView(one, 16);
+    } else if (anchors.length === 1) {
       map.setView(anchors[0], 15);
     } else if (anchors.length > 1) {
       map.fitBounds(L.latLngBounds(anchors), { padding: [40, 40], maxZoom: 16 });
     }
-    // Deliberately not keyed on `anchors`: a poll must not re-frame the view.
+    // Deliberately not keyed on `anchors`/`points`: a poll must not move the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, nonce]);
+  }, [map, focus.nonce]);
 
   return null;
 }
