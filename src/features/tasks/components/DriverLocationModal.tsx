@@ -5,9 +5,9 @@
  * no trail. Polls every 5 seconds — see useDriverLocation for why this is not
  * Realtime.
  *
- * "No location yet" is a first-class state, not an error: the backend's
- * latest-position endpoint only looks back 60 minutes, so a driver whose app
- * has not reported simply is not in the response.
+ * A driver who stopped reporting is still shown, greyed, at their last known
+ * position with "Last seen …" (see useDriverLocation's fallback). "No location"
+ * is a first-class state, not an error: it means there is no position to show.
  *
  * The map frames its pins once, when it mounts. A poll moves the driver's marker
  * but never the view — re-fitting on every tick undid whatever pan or zoom the
@@ -36,7 +36,10 @@ const CLOCK_MS = 15_000;
 
 export function DriverLocationModal({ open, task, onClose }: DriverLocationModalProps) {
   // `null` switches the poll off, so a closed window costs no requests.
-  const { latest, isLoading, error } = useDriverLocation(open ? task?.driverId || null : null);
+  const { latest, isLoading, error } = useDriverLocation(
+    open ? task?.driverId || null : null,
+    open ? task?.id || null : null,
+  );
 
   // A query whose data has not changed does not re-render, so "ago" text read
   // from Date.now() at render froze on screen. This clock keeps it moving — a
@@ -266,7 +269,7 @@ function StatusStrip({
         </>
       ) : (
         <span className="text-xs text-muted-foreground">
-          No position from this driver in the last hour — their app may be closed or offline.
+          No location from this driver — their app may be closed or offline.
         </span>
       )}
 
@@ -360,5 +363,7 @@ function ago(iso: string, now: number): string {
   if (secs < 60) return `${secs}s ago`;
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins}m ago`;
-  return `${Math.round(mins / 60)}h ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
 }
