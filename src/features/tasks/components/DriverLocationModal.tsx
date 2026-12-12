@@ -40,10 +40,7 @@ const CLOCK_MS = 15_000;
 
 export function DriverLocationModal({ open, task, onClose }: DriverLocationModalProps) {
   // `null` switches the poll off, so a closed window costs no requests.
-  const { latest, isLoading, error } = useDriverLocation(
-    open ? task?.driverId || null : null,
-    open ? task?.id || null : null,
-  );
+  const { latest, isLoading, error } = useDriverLocation(open ? task?.driverId || null : null);
 
   // A query whose data has not changed does not re-render, so "ago" text read
   // from Date.now() at render froze on screen. This clock keeps it moving — a

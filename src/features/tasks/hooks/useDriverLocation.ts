@@ -18,13 +18,11 @@ import type { DriverLatestDto } from '@/lib/api';
  *
  * The latest-positions list only holds drivers who reported in the last couple
  * of minutes (POSITION_LIVE_SECONDS on the server), so a driver whose phone went
- * quiet drops out of it. When that happens and an order is given, the hook falls
- * back to the order's driver-route answer, whose `from` is the driver's last
- * known position however old — exactly what an operator needs when a driver has
- * gone silent. That call is metered (Google Routes) but cached server-side per
- * position for an hour, and it runs only while the driver is missing from the
- * live list. If it cannot answer (engine down, no pickup pin) the window simply
- * shows no position, as before.
+ * quiet drops out of it. When that happens the hook falls back to
+ * `GET /api/drivers/:id/last-position` — the driver's last stored position
+ * however old, read straight from the database (no routing engine, nothing
+ * metered) — which is exactly what an operator needs when a driver has gone
+ * silent. It runs only while the driver is missing from the live list.
  */
 
 const POLL_MS = 5_000;
@@ -41,10 +39,7 @@ export interface DriverLocationResult {
   error: Error | null;
 }
 
-export function useDriverLocation(
-  driverId: string | null,
-  consignmentId: string | null = null,
-): DriverLocationResult {
+export function useDriverLocation(driverId: string | null): DriverLocationResult {
   const on = !!driverId;
 
   const latest = useQuery({
@@ -60,38 +55,25 @@ export function useDriverLocation(
   const mine = latest.data?.data.find((d) => d.driverId === driverId) ?? null;
 
   // Missing from the live list → ask for the last known position instead.
-  const wantLastKnown = on && !!consignmentId && latest.isSuccess && !mine;
+  const wantLastKnown = on && latest.isSuccess && !mine;
   const lastKnown = useQuery({
-    queryKey: ['driver-last-known', consignmentId, driverId],
-    queryFn: () => api.driverRoute(consignmentId!, driverId!),
+    queryKey: ['driver-last-position', driverId],
+    queryFn: () => api.driverLastPosition(driverId!),
     enabled: wantLastKnown,
     staleTime: LAST_KNOWN_POLL_MS,
     refetchInterval: LAST_KNOWN_POLL_MS,
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const from = wantLastKnown ? lastKnown.data?.from : null;
-  const fallback: DriverLatestDto | null =
-    from && lastKnown.data
-      ? {
-          driverId: driverId!,
-          name: lastKnown.data.driver.name,
-          lat: from.lat,
-          lng: from.lng,
-          accuracyM: null,
-          speedMps: null,
-          headingDeg: null,
-          recordedAt: from.recordedAt,
-        }
-      : null;
+  const fallback = wantLastKnown ? (lastKnown.data?.data ?? null) : null;
 
   return {
     latest: mine ?? fallback,
     // Wait for the fallback too, so the window does not flash "no position"
     // and its map frames the driver's last known spot when it first mounts.
     isLoading: on && (latest.isPending || (wantLastKnown && lastKnown.isPending)),
-    // A fallback failure (e.g. the pickup has no pin) is not shown as an error:
-    // the window just has no position to draw, as it did before.
+    // A fallback failure is not shown as an error: the window just has no
+    // position to draw, as it did before.
     error: (latest.error as Error | null) ?? null,
   };
 }

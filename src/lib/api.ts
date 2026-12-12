@@ -1300,6 +1300,9 @@ export const api = {
    * "no location yet" signal, not an error.
    */
   driverLatest: () => get<{ data: DriverLatestDto[] }>('/api/drivers/locations/latest'),
+  /** One driver's last known position, any age (null if they never reported). */
+  driverLastPosition: (driverId: string) =>
+    get<{ data: DriverLatestDto | null }>(`/api/drivers/${driverId}/last-position`),
 
   /* --- chat ------------------------------------------------------- */
 
