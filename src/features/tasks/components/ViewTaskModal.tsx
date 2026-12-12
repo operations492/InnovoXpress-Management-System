@@ -17,6 +17,7 @@ import { api } from '@/lib/api';
 import { openPdfInTab } from '@/lib/print';
 import { OrderQuoteReadonly } from '@/features/quotes/components/OrderQuoteReadonly';
 import { mergeHistory } from '@/features/quotes/historyMerge';
+import { alertHistoryEvents } from '@/domain/alerts';
 
 interface ViewTaskModalProps {
   open: boolean;
@@ -64,9 +65,21 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
     enabled: open && !!task,
   });
   const priceLog = orderQuotes.data?.priceLog;
+  // Operator alerts on this order (opened, taken on, dismissed with a reason…).
+  // A failure just leaves them out, like the price log.
+  const alertEvents = useQuery({
+    queryKey: ['alert-events', task?.id ?? ''],
+    queryFn: () => api.getAlertEvents(task!.id),
+    enabled: open && !!task,
+    retry: false,
+  });
+  const alertRows = alertEvents.data?.data;
   const history = useMemo(
-    () => (task ? mergeHistory(task.history, priceLog ?? []) : NO_HISTORY),
-    [task, priceLog],
+    () => (task ? mergeHistory(
+          alertRows?.length ? [...task.history, ...alertHistoryEvents(alertRows)] : task.history,
+          priceLog ?? [],
+        ) : NO_HISTORY),
+    [task, priceLog, alertRows],
   );
 
   // Reopening a different order should not land on the previous one's POD tab.

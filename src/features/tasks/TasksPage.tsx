@@ -92,6 +92,17 @@ export function TasksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // An alert's order view (opened from any page) hands Edit over here, because
+  // the edit card lives on this page. Keyed on the state so it also works when
+  // this page is already open.
+  useEffect(() => {
+    const id = (location.state as { editTaskId?: unknown } | null)?.editTaskId;
+    if (typeof id !== 'string' || !id) return;
+    setCardId(id);
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
+
   const openQuickQuote = () => {
     setQuickQuoteId(null);
     setQuickQuoteOpen(true);

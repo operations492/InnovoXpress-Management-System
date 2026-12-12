@@ -7,6 +7,7 @@
  */
 
 import { supabase } from './supabase';
+import type { AlertDto, AlertEventDto } from '@/domain/alerts';
 
 const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
@@ -1314,6 +1315,18 @@ export const api = {
   /** Idempotent: 201 when it is minted, 200 when it already existed. */
   openDirectConversation: (userId: string) =>
     post<ChatConversationDto>('/api/chat/conversations/direct', { userId }),
+
+  // Operator alerts (Phase 1). getAlerts is read through normalizeAlerts, so an
+  // unexpected body (old server, test stub) reads as "no alerts".
+  getAlerts: () => get<unknown>('/api/alerts'),
+  claimAlert: (id: string) => post<{ data: AlertDto }>(`/api/alerts/${id}/claim`),
+  snoozeAlert: (id: string, minutes: 15 | 30 | 60) =>
+    post<{ data: AlertDto }>(`/api/alerts/${id}/snooze`, { minutes }),
+  dismissAlert: (id: string, reason: string) =>
+    post<{ data: AlertDto }>(`/api/alerts/${id}/dismiss`, { reason }),
+  checkAlerts: () => post<{ data: { ran: boolean } }>('/api/alerts/check'),
+  getAlertEvents: (consignmentId: string) =>
+    get<{ data: AlertEventDto[] }>(`/api/alerts/consignment/${consignmentId}/events`),
 
   createChatSpace: (payload: { name: string; description?: string; userIds?: string[] }) =>
     post<ChatConversationDto>('/api/chat/conversations/spaces', payload),

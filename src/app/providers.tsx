@@ -1,4 +1,5 @@
 import { BrowserRouter } from 'react-router-dom';
+import { AlertsProvider } from '@/store/AlertsProvider';
 import type { ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
@@ -55,7 +56,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
                     <AdditionalServicesProvider>
                       <FreightItemsProvider>
                         <ServiceLevelsProvider>
-                          {children}
+                          <AlertsProvider>{children}</AlertsProvider>
                         </ServiceLevelsProvider>
                       </FreightItemsProvider>
                     </AdditionalServicesProvider>

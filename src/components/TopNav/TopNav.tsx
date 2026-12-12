@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { AlertBell } from '@/components/alerts/AlertBell';
 import { useLocation, useNavigate } from 'react-router-dom';
 import logo from '@/assets/logo.png';
 import { cn } from '@/lib/utils';
@@ -167,6 +168,7 @@ export function TopNav() {
       </nav>
 
       <div className="flex-1" />
+      <AlertBell />
 
       {/* Who is signed in, and the only way to sign out. */}
       <DropdownMenu>
