@@ -7,6 +7,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { useAuth } from '@/state/AuthProvider';
 import type {
   AdditionalService,
   AdditionalServiceInput,
@@ -31,11 +32,15 @@ const AdditionalServicesContext = createContext<AdditionalServicesStore | null>(
 
 export function AdditionalServicesProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const isAdmin = user.role === 'admin';
 
+  // Finance is admin-only, so nobody else fetches the catalogue here.
   const query = useQuery({
     queryKey: ADDITIONAL_SERVICES_KEY,
     queryFn: () => api.listAdditionalServices({ includeInactive: true }),
     staleTime: 60_000,
+    enabled: isAdmin,
   });
 
   const invalidate = () => {
@@ -61,14 +66,14 @@ export function AdditionalServicesProvider({ children }: { children: ReactNode }
   const value = useMemo<AdditionalServicesStore>(
     () => ({
       services: query.data ?? [],
-      loading: query.isPending,
+      loading: isAdmin && query.isPending,
       error: (query.error as Error | null) ?? null,
       create: (input) => create(input),
       update: (id, patch) => update({ id, patch }),
       remove: (id) => remove(id),
       toggleActive: (service) => update({ id: service.id, patch: { active: !service.active } }),
     }),
-    [query.data, query.isPending, query.error, create, update, remove],
+    [query.data, query.isPending, query.error, isAdmin, create, update, remove],
   );
 
   return (

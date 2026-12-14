@@ -55,6 +55,11 @@ src/
 
 ### The newer screens
 
+- **Finance (Clients included, now at `/finance/clients`; `/clients` redirects) and `/users` are
+  admin-only.** `App.tsx` nests them under one `AdminOnlyRoute` (`src/app/`), which shows "Not
+  available" to anyone else, and `TopNav` hides the Finance dropdown/phone section and Users from
+  non-admins. That is presentation — the backend refuses operators with a 403. Operators keep
+  Consignments (Quick quote included), Drivers, Map and Chat.
 - **`/chat`** — spaces and direct messages, operator+. `ChatProvider` subscribes to a per-user Realtime
   inbox (`chat:<uid>:inbox`); `chatCache.ts` patches messages into the cache because a chat event carries
   the whole message.

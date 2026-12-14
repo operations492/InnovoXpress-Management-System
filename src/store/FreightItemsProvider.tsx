@@ -7,6 +7,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { useAuth } from '@/state/AuthProvider';
 import type { FreightItem, FreightItemInput, FreightItemPatch } from '@/domain/freight';
 
 export const FREIGHT_ITEMS_KEY = ['freightItems'] as const;
@@ -26,11 +27,15 @@ const FreightItemsContext = createContext<FreightItemsStore | null>(null);
 
 export function FreightItemsProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const isAdmin = user.role === 'admin';
 
+  // Finance is admin-only, so nobody else fetches the catalogue here.
   const query = useQuery({
     queryKey: FREIGHT_ITEMS_KEY,
     queryFn: () => api.listFreightItems({ includeInactive: true }),
     staleTime: 60_000,
+    enabled: isAdmin,
   });
 
   const invalidate = () => {
@@ -56,14 +61,14 @@ export function FreightItemsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<FreightItemsStore>(
     () => ({
       items: query.data ?? [],
-      loading: query.isPending,
+      loading: isAdmin && query.isPending,
       error: (query.error as Error | null) ?? null,
       create: (input) => create(input),
       update: (id, patch) => update({ id, patch }),
       remove: (id) => remove(id),
       toggleActive: (item) => update({ id: item.id, patch: { active: !item.active } }),
     }),
-    [query.data, query.isPending, query.error, create, update, remove],
+    [query.data, query.isPending, query.error, isAdmin, create, update, remove],
   );
 
   return <FreightItemsContext.Provider value={value}>{children}</FreightItemsContext.Provider>;

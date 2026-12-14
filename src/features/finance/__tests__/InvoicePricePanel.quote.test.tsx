@@ -94,6 +94,8 @@ function line(over: Partial<InvoiceLineDto> = {}): InvoiceLineDto {
     },
     rateCardId: 'card-1',
     rateCard: { id: 'card-1', name: 'Daraz 2026', isGeneric: false },
+    rateCardPriced: true,
+    rateCardProblem: null,
     cardChanged: false,
     rateTerms: { card: null, quote: null },
     levyPct: 5,
@@ -257,10 +259,42 @@ describe('InvoicePricePanel — the frame', () => {
   });
 
   it('keeps the "No rate card" chip, and nothing to open, when no card priced the job', () => {
-    renderPanel({ line: line({ rateCardId: null, rateCard: null }) });
+    renderPanel({ line: line({ rateCardId: null, rateCard: null, rateCardPriced: false }) });
 
     expect(screen.getByText('No rate card')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Rate card:/ })).toBeNull();
+  });
+
+  it('shows "No card price" when the recorded card priced nothing, and still opens that card', () => {
+    renderPanel({
+      line: line({
+        rateCardId: 'card-ae',
+        rateCard: { id: 'card-ae', name: 'Apple Express', isGeneric: false },
+        rateCardPriced: false,
+        rateCardProblem: 'Apple Express has no rate for Car - Generic',
+      }),
+    });
+
+    expect(screen.queryByRole('button', { name: 'Rate card: Apple Express' })).toBeNull();
+    expect(screen.queryByText('Rate card: Apple Express')).toBeNull();
+    expect(screen.queryByText('No rate card')).toBeNull();
+
+    const chip = screen.getByRole('button', {
+      name: 'No card price · Apple Express has no rate for Car - Generic',
+    });
+    expect(chip).toHaveAttribute('title', 'Open the Apple Express rate card to add the missing price');
+
+    fireEvent.click(chip);
+    expect(within(screen.getByRole('dialog', { name: 'Rate card window' })).getByText('Card card-ae')).toBeInTheDocument();
+  });
+
+  it('keeps the blue card chip when an older backend sends no rateCardPriced', () => {
+    const legacy = line();
+    delete (legacy as Partial<InvoiceLineDto>).rateCardPriced;
+    renderPanel({ line: legacy });
+
+    expect(screen.getByRole('button', { name: 'Rate card: Daraz 2026' })).toBeInTheDocument();
+    expect(screen.queryByText(/^No card price/)).toBeNull();
   });
 
   it('says when the card changed after the job was priced, and leaves Reprice to the user', () => {
@@ -570,12 +604,12 @@ describe('InvoicePricePanel — rates, drafts and the save bar', () => {
     expect(within(rowOf('Distance')).getByRole('button', { name: 'Use card price' })).toBeEnabled();
   });
 
-  it('a carriage change sends the carriage rows together and nothing else', () => {
+  it('a carriage change sends Base alone — Distance and Waiting follow their terms', () => {
     const { onSave } = renderPanel();
 
     fireEvent.change(screen.getByLabelText('Base'), { target: { value: '90' } });
     fireEvent.click(saveButton()!);
-    expect(onSave.mock.calls[0][0]).toStrictEqual({ baseAmount: 90, distanceAmount: 12.5 });
+    expect(onSave.mock.calls[0][0]).toStrictEqual({ baseAmount: 90 });
   });
 
   it('a price line added by hand is saved with the services, and needs a name', () => {

@@ -15,12 +15,25 @@ import type { DriverLatestDto } from '@/lib/api';
  * overridden here.
  *
  * Pass `null` to stop polling (no driver, or the screen showing it is closed).
+ *
+ * The latest-positions list only holds drivers who reported in the last couple
+ * of minutes (POSITION_LIVE_SECONDS on the server), so a driver whose phone went
+ * quiet drops out of it. When that happens the hook falls back to
+ * `GET /api/drivers/:id/last-position` — the driver's last stored position
+ * however old, read straight from the database (no routing engine, nothing
+ * metered) — which is exactly what an operator needs when a driver has gone
+ * silent. It runs only while the driver is missing from the live list.
  */
 
 const POLL_MS = 5_000;
+/** The last-known fallback changes rarely; a slow re-check notices a newer one. */
+const LAST_KNOWN_POLL_MS = 60_000;
 
 export interface DriverLocationResult {
-  /** Newest position, or null when the driver has not reported in 60 minutes. */
+  /**
+   * Newest position: live when the driver reported in the last couple of
+   * minutes, otherwise their last known one (any age), or null if there is none.
+   */
   latest: DriverLatestDto | null;
   isLoading: boolean;
   error: Error | null;
@@ -37,13 +50,30 @@ export function useDriverLocation(driverId: string | null): DriverLocationResult
     refetchInterval: POLL_MS,
   });
 
-  // `latest` returns every driver who reported in the last hour; absence simply
-  // means this one has not, which is a normal state rather than an error.
+  // `latest` returns only drivers who reported in the last couple of minutes;
+  // absence means this one has not, which is a normal state rather than an error.
   const mine = latest.data?.data.find((d) => d.driverId === driverId) ?? null;
 
+  // Missing from the live list → ask for the last known position instead.
+  const wantLastKnown = on && latest.isSuccess && !mine;
+  const lastKnown = useQuery({
+    queryKey: ['driver-last-position', driverId],
+    queryFn: () => api.driverLastPosition(driverId!),
+    enabled: wantLastKnown,
+    staleTime: LAST_KNOWN_POLL_MS,
+    refetchInterval: LAST_KNOWN_POLL_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const fallback = wantLastKnown ? (lastKnown.data?.data ?? null) : null;
+
   return {
-    latest: mine,
-    isLoading: on && latest.isPending,
+    latest: mine ?? fallback,
+    // Wait for the fallback too, so the window does not flash "no position"
+    // and its map frames the driver's last known spot when it first mounts.
+    isLoading: on && (latest.isPending || (wantLastKnown && lastKnown.isPending)),
+    // A fallback failure is not shown as an error: the window just has no
+    // position to draw, as it did before.
     error: (latest.error as Error | null) ?? null,
   };
 }

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ConsoleLayout } from '@/layouts/ConsoleLayout';
+import { AdminOnlyRoute } from '@/app/AdminOnlyRoute';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ClientsPage } from '@/features/clients/ClientsPage';
@@ -24,23 +25,28 @@ export default function App() {
     <Routes>
       <Route element={<ConsoleLayout />}>
         <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/users" element={<UsersPage />} />
-        <Route path="/clients" element={<ClientsPage />} />
         <Route path="/drivers" element={<DriversPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/map" element={<MapPage />} />
-        <Route path="/finance/additional-services" element={<AdditionalServicesPage />} />
-        <Route path="/finance/freight-items" element={<FreightItemsPage />} />
-        <Route path="/finance/service-levels" element={<ServiceLevelsPage />} />
-        <Route path="/finance/service-zones" element={<ServiceZonesPage />} />
-        <Route path="/finance/service-zones/:bookId" element={<ZoneBookEditorPage />} />
-        <Route path="/finance/service-zones/:bookId/map" element={<ZoneMapPage />} />
-        <Route path="/finance/invoices" element={<InvoicesPage />} />
-        <Route path="/finance/invoices/:invoiceId" element={<InvoiceDetailPage />} />
-        <Route path="/finance/quotes" element={<QuotesPage />} />
-        <Route path="/finance/rate-cards" element={<RateCardsPage />} />
-        <Route path="/finance/rate-cards/:cardId" element={<RateCardEditorPage />} />
-        <Route path="/finance/rate-cards/:cardId/test" element={<RateCardTestPage />} />
+        {/* Old bookmark: Clients moved under Finance. */}
+        <Route path="/clients" element={<Navigate to="/finance/clients" replace />} />
+        {/* Finance (Clients included) and Users are admin-only; the backend enforces it. */}
+        <Route element={<AdminOnlyRoute />}>
+          <Route path="/users" element={<UsersPage />} />
+          <Route path="/finance/clients" element={<ClientsPage />} />
+          <Route path="/finance/additional-services" element={<AdditionalServicesPage />} />
+          <Route path="/finance/freight-items" element={<FreightItemsPage />} />
+          <Route path="/finance/service-levels" element={<ServiceLevelsPage />} />
+          <Route path="/finance/service-zones" element={<ServiceZonesPage />} />
+          <Route path="/finance/service-zones/:bookId" element={<ZoneBookEditorPage />} />
+          <Route path="/finance/service-zones/:bookId/map" element={<ZoneMapPage />} />
+          <Route path="/finance/invoices" element={<InvoicesPage />} />
+          <Route path="/finance/invoices/:invoiceId" element={<InvoiceDetailPage />} />
+          <Route path="/finance/quotes" element={<QuotesPage />} />
+          <Route path="/finance/rate-cards" element={<RateCardsPage />} />
+          <Route path="/finance/rate-cards/:cardId" element={<RateCardEditorPage />} />
+          <Route path="/finance/rate-cards/:cardId/test" element={<RateCardTestPage />} />
+        </Route>
         <Route path="*" element={<Navigate to="/tasks" replace />} />
       </Route>
     </Routes>

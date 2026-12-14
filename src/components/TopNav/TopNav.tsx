@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { AlertBell } from '@/components/alerts/AlertBell';
 import { useLocation, useNavigate } from 'react-router-dom';
 import logo from '@/assets/logo.png';
 import { cn } from '@/lib/utils';
@@ -23,9 +24,13 @@ interface NavEntry {
   adminOnly?: boolean;
 }
 
-/** Finance destinations, shared by the desktop dropdown and the phone menu. */
+/**
+ * Finance destinations, shared by the desktop dropdown and the phone menu.
+ * The whole section is admin-only (Clients included).
+ */
 const FINANCE: { label: string; icon: IconName; path: string }[] = [
-  // First, because billing is the thing people come to Finance for; the
+  { label: 'Clients', icon: 'building', path: '/finance/clients' },
+  // Billing next, because it is the thing people come to Finance for; the
   // catalogues below it are set up once and rarely revisited.
   { label: 'Invoices', icon: 'receipt', path: '/finance/invoices' },
   { label: 'Quotes', icon: 'note', path: '/finance/quotes' },
@@ -40,7 +45,6 @@ const FINANCE: { label: string; icon: IconName; path: string }[] = [
 const NAV: NavEntry[] = [
   { key: 'consignments', label: 'Consignments', icon: 'package', path: '/tasks' },
   { key: 'drivers', label: 'Drivers', icon: 'users', path: '/drivers' },
-  { key: 'clients', label: 'Clients', icon: 'building', path: '/clients', adminOnly: true },
   { key: 'chat', label: 'Chat', icon: 'message', path: '/chat' },
   { key: 'map', label: 'Map', icon: 'map', path: '/map' },
   { key: 'users', label: 'Users', icon: 'users', path: '/users', adminOnly: true },
@@ -53,13 +57,12 @@ export function TopNav() {
 
   /**
    * Hiding a tab is presentation, not security — the bundle is public and
-   * anyone can type /users. The enforcement is the backend refusing every
-   * /api/users call from a non-admin.
+   * anyone can type /users or /finance/*. The enforcement is the backend
+   * refusing those calls from a non-admin; `AdminOnlyRoute` only keeps an
+   * operator off a page that cannot load.
    */
-  const nav = useMemo(
-    () => NAV.filter((n) => !n.adminOnly || user.role === 'admin'),
-    [user.role],
-  );
+  const isAdmin = user.role === 'admin';
+  const nav = useMemo(() => NAV.filter((n) => !n.adminOnly || isAdmin), [isAdmin]);
 
   return (
     <header className="sticky top-0 z-20 flex h-[58px] flex-none items-center gap-1 border-b bg-card px-3 sm:px-5">
@@ -86,20 +89,24 @@ export function TopNav() {
               {n.label}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            Finance
-          </DropdownMenuLabel>
-          {FINANCE.map((f) => (
-            <DropdownMenuItem
-              key={f.path}
-              onSelect={() => navigate(f.path)}
-              className={cn(pathname.startsWith(f.path) && 'font-semibold text-primary')}
-            >
-              <Icon name={f.icon} size={15} />
-              {f.label}
-            </DropdownMenuItem>
-          ))}
+          {isAdmin && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                Finance
+              </DropdownMenuLabel>
+              {FINANCE.map((f) => (
+                <DropdownMenuItem
+                  key={f.path}
+                  onSelect={() => navigate(f.path)}
+                  className={cn(pathname.startsWith(f.path) && 'font-semibold text-primary')}
+                >
+                  <Icon name={f.icon} size={15} />
+                  {f.label}
+                </DropdownMenuItem>
+              ))}
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -130,35 +137,38 @@ export function TopNav() {
           );
         })}
 
-        {/* Finance — the first nav section with a dropdown */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                'relative flex items-center gap-1 rounded-md px-3 py-2 text-[13.5px] font-medium outline-none transition-colors',
-                'focus-visible:ring-2 focus-visible:ring-ring/50',
-                pathname.startsWith('/finance')
-                  ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-primary'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
-            >
-              Finance
-              <Icon name="chevronRight" size={13} className="rotate-90 opacity-70" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56">
-            {FINANCE.map((f) => (
-              <DropdownMenuItem key={f.path} onSelect={() => navigate(f.path)}>
-                <Icon name={f.icon} size={15} />
-                {f.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* Finance — the first nav section with a dropdown. Admin-only. */}
+        {isAdmin && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  'relative flex items-center gap-1 rounded-md px-3 py-2 text-[13.5px] font-medium outline-none transition-colors',
+                  'focus-visible:ring-2 focus-visible:ring-ring/50',
+                  pathname.startsWith('/finance')
+                    ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                Finance
+                <Icon name="chevronRight" size={13} className="rotate-90 opacity-70" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {FINANCE.map((f) => (
+                <DropdownMenuItem key={f.path} onSelect={() => navigate(f.path)}>
+                  <Icon name={f.icon} size={15} />
+                  {f.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </nav>
 
       <div className="flex-1" />
+      <AlertBell />
 
       {/* Who is signed in, and the only way to sign out. */}
       <DropdownMenu>

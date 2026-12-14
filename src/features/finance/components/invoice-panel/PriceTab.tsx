@@ -36,14 +36,15 @@ import { Chip, NUM, T_TH } from './invoiceUi';
  *
  * Every change is a draft until Save, and Save is one request. Levy and tax
  * AMOUNTS are never typed — they are percentages of the rows above them, so only
- * the rate can change and the server works the amount out. While drafts are
- * open the table previews that same arithmetic, so the total moves as you type.
+ * the rate can change and the server works the amount out. Distance and Waiting
+ * amounts are worked out from their terms too, so you change the terms, not the
+ * amount. While drafts are open the table previews that same arithmetic, so the
+ * total moves as you type.
  *
- * Distance and Waiting also carry their terms — the free allowance and the
- * price per unit — for each side shown. Typing a term sends that side's four
- * terms together and the server works both rows out again from them; a row
- * charged from that side follows, so its amount is shown worked out rather than
- * typed while the terms are open.
+ * Distance and Waiting carry their terms — the free allowance and the price per
+ * unit — for each side shown. Typing a term sends that side's four terms
+ * together and the server works both rows out again from them; a row charged
+ * from that side follows, and its amount is shown worked out as you type.
  */
 
 type Side = 'CARD' | 'QUOTE';
@@ -51,6 +52,10 @@ type CarriageKind = 'BASE' | 'DISTANCE' | 'WAITING';
 type TermField = keyof RateTermsInput;
 
 const CARRIAGE: PriceLineKindDto[] = ['BASE', 'DISTANCE', 'WAITING'];
+
+/** Distance and Waiting: worked out from their terms, so their amount is never typed or sent. */
+const fromTermsKind = (k: PriceLineKindDto): k is 'DISTANCE' | 'WAITING' =>
+  k === 'DISTANCE' || k === 'WAITING';
 
 /** Where each carriage row's amount goes in the edit request. */
 const CARRIAGE_FIELD: Record<CarriageKind, 'baseAmount' | 'distanceAmount' | 'waitingAmount'> = {
@@ -345,7 +350,7 @@ interface ManualDraft {
 }
 
 interface Drafts {
-  /** Typed amounts of the carriage and service rows that may be typed over, by row key. */
+  /** Typed amounts of the rows that may be typed over (Base and services), by row key. */
   amounts: Record<string, string>;
   manual: ManualDraft[];
   levyPct: string;
@@ -372,7 +377,7 @@ function draftsOf(line: InvoiceLineDto): Drafts {
     },
     amounts: Object.fromEntries(
       [...rows.carriage, ...rows.services]
-        .filter((p) => p.editable)
+        .filter((p) => p.editable && !fromTermsKind(p.kind))
         .map((p) => [p.key, fmt(p.amount)]),
     ),
     manual: rows.manual.map((p) => ({
@@ -455,51 +460,30 @@ interface Review {
   tax: boolean;
   terms: TermsReview;
   /**
-   * Carriage rows charged from a side whose terms are being typed, by key: the
-   * server works them out from those terms, so what is typed in Charged is set
-   * aside. The amount the terms come to, or null while they cannot be sent.
+   * Measured Distance and Waiting rows charged from a side whose terms are being
+   * typed, by key: the server works them out from those terms. The amount the
+   * terms come to, or null while they cannot be sent.
    */
   fromTerms: Map<string, number | null>;
-  /**
-   * Measured Distance and Waiting rows NOT charged from the terms being sent.
-   * The server sets aside any Distance or Waiting amount that comes with terms
-   * (only an unmeasured row takes one), so these keep their saved amount and
-   * none is sent for them.
-   */
-  heldByTerms: Set<string>;
 }
 
 function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts, quoted: boolean): Review {
   const terms = termsReviewOf(line, d, quoted);
   const fromTerms = new Map<string, number | null>();
-  const heldByTerms = new Set<string>();
-  const sendingTerms = terms.changed.length > 0;
   for (const p of rows.carriage) {
-    if (p.kind !== 'DISTANCE' && p.kind !== 'WAITING') continue;
-    if (!sendingTerms || !measuredFor(p.kind, line)) continue;
+    if (!fromTermsKind(p.kind) || !measuredFor(p.kind, line)) continue;
     const side = chargedSideOf(p, line);
-    if (side === null || !terms.changed.includes(side)) {
-      heldByTerms.add(p.key);
-      continue;
-    }
+    if (side === null || !terms.changed.includes(side)) continue;
     const t = terms.values[side];
     fromTerms.set(p.key, t ? termsAmount(p.kind, t, line) : null);
   }
 
   // A value that cannot be read counts as a change: it no longer says what was saved.
+  // Distance and Waiting have no typed amount, so they never count here.
   const moved = (p: InvoicePriceLineDto) => {
-    if (fromTerms.has(p.key)) return false;
     const v = d.amounts[p.key];
     return v !== undefined && parseAmount(v) !== round2(p.amount);
   };
-  // An amount typed beside new terms would be dropped by the server: say so, and hold Save.
-  for (const p of rows.carriage) {
-    if (heldByTerms.has(p.key) && moved(p)) {
-      terms.problems.push(
-        `${p.label}: save the term changes first, then change this amount — the two can't be saved together.`,
-      );
-    }
-  }
   const carriage = rows.carriage.filter(moved).length;
   const services = rows.services.filter(moved).length;
   const kept = new Set(d.manual.map((m) => m.origin?.id));
@@ -514,7 +498,7 @@ function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts, quoted: boolean):
   const levy = parsePct(d.levyPct) !== round2(line.levyPct);
   const tax = parsePct(d.taxPct) !== round2(line.taxPct);
   const invalid =
-    Object.entries(d.amounts).some(([key, v]) => !fromTerms.has(key) && parseAmount(v) === null) ||
+    Object.values(d.amounts).some((v) => parseAmount(v) === null) ||
     d.manual.some((m) => parseManual(m.amount) === null || labelMissing(m)) ||
     parsePct(d.levyPct) === null ||
     parsePct(d.taxPct) === null ||
@@ -529,7 +513,6 @@ function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts, quoted: boolean):
     tax,
     terms,
     fromTerms,
-    heldByTerms,
   };
 }
 
@@ -541,17 +524,15 @@ function reviewOf(line: InvoiceLineDto, rows: Rows, d: Drafts, quoted: boolean):
  * together, and the services with the manual lines, because the manual list is
  * replaced whole — that is how a removed line is said.
  *
- * A row worked out from typed terms is left out of the carriage block: the
- * terms decide it, and an amount beside them would only contradict them. So is
- * any other measured Distance or Waiting row while terms go: the server sets
- * such an amount aside, so sending one would only claim a change it ignores.
+ * Distance and Waiting are never in the carriage block: their terms decide
+ * them, so only `rateTerms` is sent for them.
  */
 function payloadOf(line: InvoiceLineDto, rows: Rows, d: Drafts, r: Review): EditInvoiceLinePayload {
   const amountOf = (p: InvoicePriceLineDto) => parseAmount(d.amounts[p.key] ?? '') ?? p.amount;
   const body: EditInvoiceLinePayload = {};
   if (r.carriage) {
     for (const p of rows.carriage) {
-      if (r.fromTerms.has(p.key) || r.heldByTerms.has(p.key)) continue;
+      if (fromTermsKind(p.kind)) continue;
       body[CARRIAGE_FIELD[p.kind as CarriageKind]] = amountOf(p);
     }
   }
@@ -823,8 +804,9 @@ export function PriceTab({
   );
 
   const priceRow = (p: InvoicePriceLineDto) => {
-    // Charged from terms being typed: the terms decide it, so it is shown worked out, not typed.
-    const fromTerms = review?.fromTerms.has(p.key) === true;
+    // Distance and Waiting: their terms decide the amount, so it is shown worked out, never typed.
+    const fromTerms = fromTermsKind(p.kind);
+    const worked = fromTermsKind(p.kind) && measuredFor(p.kind, line);
     const draft = editable && p.editable && !fromTerms ? drafts.amounts[p.key] : undefined;
     return (
       <LineRows
@@ -835,8 +817,11 @@ export function PriceTab({
         quote={p.quotedAmount}
         charged={
           fromTerms ? (
-            <InputAligned on>
-              <span title="Worked out from the terms below" data-testid={`terms-amount-${p.key}`}>
+            <InputAligned on={editable}>
+              <span
+                title={worked ? 'Worked out from the terms below' : undefined}
+                data-testid={`terms-amount-${p.key}`}
+              >
                 <Amount value={chargedNow(p)} card={p.cardAmount} />
               </span>
             </InputAligned>

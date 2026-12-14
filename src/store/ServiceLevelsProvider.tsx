@@ -15,6 +15,7 @@ import { createContext, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { useAuth } from '@/state/AuthProvider';
 import type { ServiceLevel, ServiceLevelInput, ServiceLevelPatch } from '@/domain/serviceLevel';
 import { REFERENCE_KEY } from '@/store/TasksProvider';
 
@@ -34,14 +35,17 @@ const ServiceLevelsContext = createContext<ServiceLevelsStore | null>(null);
 
 export function ServiceLevelsProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const isAdmin = user.role === 'admin';
 
   // Retired levels are included on purpose: the admin screen has to be able to
   // find one to bring it back. The dropdown reads the reference query instead,
-  // which is active-only.
+  // which is active-only. Finance is admin-only, so nobody else fetches this.
   const query = useQuery({
     queryKey: SERVICE_LEVELS_KEY,
     queryFn: () => api.listServiceLevels({ includeInactive: true }),
     staleTime: 60_000,
+    enabled: isAdmin,
   });
 
   const invalidate = () => {
@@ -69,13 +73,13 @@ export function ServiceLevelsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<ServiceLevelsStore>(
     () => ({
       levels: query.data ?? [],
-      loading: query.isPending,
+      loading: isAdmin && query.isPending,
       error: (query.error as Error | null) ?? null,
       create: (input) => create(input),
       update: (id, patch) => update({ id, patch }),
       remove: (id) => remove(id),
     }),
-    [query.data, query.isPending, query.error, create, update, remove],
+    [query.data, query.isPending, query.error, isAdmin, create, update, remove],
   );
 
   return <ServiceLevelsContext.Provider value={value}>{children}</ServiceLevelsContext.Provider>;

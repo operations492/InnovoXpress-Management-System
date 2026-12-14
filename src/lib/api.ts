@@ -8,6 +8,7 @@
 
 import { supabase } from './supabase';
 import type { SignatureField } from '@/features/clients/components/signatureSpots';
+import type { AlertDto, AlertEventDto } from '@/domain/alerts';
 
 const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
@@ -488,20 +489,6 @@ export interface DriverLatestDto {
   speedMps: number | null;
   headingDeg: number | null;
   recordedAt: string;
-}
-
-/** GET /api/drivers/:id/trail — points are OLDEST FIRST, ready for a polyline. */
-export interface TrailDto {
-  driver: { id: string; name: string };
-  retentionDays: number;
-  count: number;
-  data: Array<{
-    lat: number;
-    lng: number;
-    accuracyM: number | null;
-    recordedAt: string;
-    consignmentId: string | null;
-  }>;
 }
 
 export interface ConsignmentDto {
@@ -1375,14 +1362,9 @@ export const api = {
    * "no location yet" signal, not an error.
    */
   driverLatest: () => get<{ data: DriverLatestDto[] }>('/api/drivers/locations/latest'),
-
-  /** The path taken, oldest first. Points carry `consignmentId` for filtering. */
-  driverTrail: (id: string, params: { from?: string; to?: string; limit?: number } = {}) => {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, String(v));
-    const q = qs.toString();
-    return get<TrailDto>(`/api/drivers/${id}/trail${q ? `?${q}` : ''}`);
-  },
+  /** One driver's last known position, any age (null if they never reported). */
+  driverLastPosition: (driverId: string) =>
+    get<{ data: DriverLatestDto | null }>(`/api/drivers/${driverId}/last-position`),
 
   /* --- chat ------------------------------------------------------- */
 
@@ -1398,6 +1380,18 @@ export const api = {
   /** Idempotent: 201 when it is minted, 200 when it already existed. */
   openDirectConversation: (userId: string) =>
     post<ChatConversationDto>('/api/chat/conversations/direct', { userId }),
+
+  // Operator alerts (Phase 1). getAlerts is read through normalizeAlerts, so an
+  // unexpected body (old server, test stub) reads as "no alerts".
+  getAlerts: () => get<unknown>('/api/alerts'),
+  claimAlert: (id: string) => post<{ data: AlertDto }>(`/api/alerts/${id}/claim`),
+  snoozeAlert: (id: string, minutes: 15 | 30 | 60) =>
+    post<{ data: AlertDto }>(`/api/alerts/${id}/snooze`, { minutes }),
+  dismissAlert: (id: string, reason: string) =>
+    post<{ data: AlertDto }>(`/api/alerts/${id}/dismiss`, { reason }),
+  checkAlerts: () => post<{ data: { ran: boolean } }>('/api/alerts/check'),
+  getAlertEvents: (consignmentId: string) =>
+    get<{ data: AlertEventDto[] }>(`/api/alerts/consignment/${consignmentId}/events`),
 
   createChatSpace: (payload: { name: string; description?: string; userIds?: string[] }) =>
     post<ChatConversationDto>('/api/chat/conversations/spaces', payload),
@@ -1865,8 +1859,12 @@ export interface InvoiceLineDto {
     serviceLevel: { id: string; name: string } | null;
   };
   rateCardId: string | null;
-  /** The card that priced this line (may be the Generic card), or null when none did. */
+  /** The card recorded for this line: the one that priced it (may be Generic), or the customer's card when no card could. */
   rateCard: InvoiceRateCardRefDto | null;
+  /** True only when `rateCard` actually priced the job. */
+  rateCardPriced: boolean;
+  /** Why `rateCard` priced nothing (e.g. "Apple Express has no rate for Car - Generic"), else null. */
+  rateCardProblem: string | null;
   /** True when the card that would price this job today differs from the one on the line. */
   cardChanged: boolean;
   /** The distance and waiting terms each side was priced on; `quote` only on quoted jobs. */
