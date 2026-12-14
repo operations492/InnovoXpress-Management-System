@@ -17,6 +17,9 @@ import type { OrderDocFlags, OrderDocumentDto, OrderDocumentKind } from '@/lib/a
 import { Button, Card, Checkbox, Icon } from '@/ui';
 import { cn } from '@/lib/utils';
 import { formatInZone } from '@/domain/businessTime';
+import { SignatureSpotsEditor } from '@/features/clients/components/SignatureSpotsEditor';
+import type { SignatureField } from '@/features/clients/components/signatureSpots';
+import { useSignatureTemplates } from '@/features/clients/hooks/useSignatureTemplates';
 
 /** Matches what the API sniffs for. The server decides; this only filters the picker. */
 const ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp';
@@ -74,6 +77,17 @@ function when(iso: string) {
   return formatInZone(iso);
 }
 
+/** What the signature-spots editor is open on. */
+interface SpotsTarget {
+  kind: OrderDocumentKind;
+  title: string;
+  fileUrl: string | null;
+  fileMime: string | null;
+  fields: SignatureField[];
+  /** Set when the file is this order's document, so the server keeps it as the sample. */
+  docId?: string;
+}
+
 interface OrderDocumentsCardProps {
   consignmentId: string;
   /** Operators attach, configure and clear; pass false for a read-only view. */
@@ -83,12 +97,17 @@ interface OrderDocumentsCardProps {
    * server refuses the change too); attaching a document stays open throughout.
    */
   status?: TaskStatus;
+  /** The order's client — signature spots are saved per client. Omit to hide them. */
+  clientId?: string;
+  clientName?: string;
 }
 
 export function OrderDocumentsCard({
   consignmentId,
   canEdit = true,
   status,
+  clientId,
+  clientName,
 }: OrderDocumentsCardProps) {
   const pickupDone = status !== undefined && PICKUP_DONE.has(status);
   const deliveryDone = status === 'DELIVERED';
@@ -107,6 +126,11 @@ export function OrderDocumentsCard({
     staleTime: 0,
     gcTime: 0,
   });
+
+  const [spots, setSpots] = useState<SpotsTarget | null>(null);
+  const hasTemplate = !!docs.data?.documents.some((d) => d.signatureTemplate);
+  // Only fetched once a template exists — it supplies the sample and the saved boxes.
+  const templates = useSignatureTemplates(clientId ?? null, clientName, { enabled: hasTemplate });
 
   const done = () => {
     setError('');
@@ -164,6 +188,41 @@ export function OrderDocumentsCard({
 
   const busy = upload.isPending || flags.isPending || remove.isPending;
   const byKind = new Map(docs.data?.documents.map((d) => [d.kind, d]) ?? []);
+
+  /**
+   * Edit opens on the template's own sample when there is one; otherwise on this
+   * order's document, which then becomes the sample.
+   */
+  const openSpots = (doc: OrderDocumentDto, title: string) => {
+    const tpl = templates.templates.find((t) => t.kind === doc.kind);
+    if (tpl?.sampleUrl) {
+      setSpots({
+        kind: doc.kind,
+        title,
+        fileUrl: tpl.sampleUrl,
+        fileMime: tpl.sampleMime,
+        fields: tpl.fields,
+      });
+      return;
+    }
+    setSpots({
+      kind: doc.kind,
+      title,
+      fileUrl: doc.url,
+      fileMime: doc.mime,
+      fields: tpl?.fields ?? [],
+      docId: doc.id,
+    });
+  };
+
+  const saveSpots = async (fields: SignatureField[]) => {
+    if (!spots) return;
+    const saved = await templates.save(spots.kind, fields, spots.docId);
+    if (saved) {
+      setSpots(null);
+      void docs.refetch();
+    }
+  };
 
   const pick = (kind: OrderDocumentKind, file: File | undefined) => {
     if (!file) return;
@@ -251,13 +310,35 @@ export function OrderDocumentsCard({
               </p>
             )}
 
+            {clientId && doc.url && (doc.signatureTemplate || signing) && (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {doc.signatureTemplate
+                  ? 'Signature spots saved for this client'
+                  : 'No signature spots — a signature page is added at the end.'}
+                {canEdit && (
+                  <>
+                    {doc.signatureTemplate ? ' · ' : ' '}
+                    <button
+                      type="button"
+                      className="text-primary underline disabled:opacity-50"
+                      disabled={busy || (!!doc.signatureTemplate && templates.isLoading)}
+                      onClick={() => openSpots(doc, title)}
+                    >
+                      {doc.signatureTemplate ? 'Edit' : 'Mark spots'}
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+
             {doc.signatures.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {doc.signatures.map((s) => (
                   <li key={s.leg} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
                     <Icon name="check" size={13} />
                     <span className="min-w-0 break-words">
-                      Signed at {s.leg === 'PICKUP' ? 'pickup' : 'dropoff'} · {when(s.capturedAt)}
+                      Signed at {s.leg === 'PICKUP' ? 'pickup' : 'dropoff'}
+                      {s.signerName ? ` by ${s.signerName}` : ''} · {when(s.capturedAt)}
                     </span>
                     {s.signedUrl && (
                       <a
@@ -317,6 +398,17 @@ export function OrderDocumentsCard({
       </p>
 
       {error && <p className="mt-2 text-[11px] text-destructive">{error}</p>}
+
+      <SignatureSpotsEditor
+        open={spots !== null}
+        onClose={() => setSpots(null)}
+        title={`Signature spots · ${spots?.title ?? ''}`}
+        fileUrl={spots?.fileUrl ?? null}
+        fileMime={spots?.fileMime ?? null}
+        initialFields={spots?.fields ?? []}
+        saving={templates.saving}
+        onSave={(fields) => void saveSpots(fields)}
+      />
     </Card>
   );
 }

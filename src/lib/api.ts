@@ -7,6 +7,7 @@
  */
 
 import { supabase } from './supabase';
+import type { SignatureField } from '@/features/clients/components/signatureSpots';
 import type { AlertDto, AlertEventDto } from '@/domain/alerts';
 
 const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
@@ -123,7 +124,10 @@ const post = <T,>(path: string, body?: unknown) =>
           : JSON.stringify(body),
   });
 const put = <T,>(path: string, body: unknown) =>
-  request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+  request<T>(path, {
+    method: 'PUT',
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  });
 const patch = <T,>(path: string, body: unknown) =>
   request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
 const del = <T,>(path: string) => request<T>(path, { method: 'DELETE' });
@@ -392,6 +396,32 @@ export const DOC_SLUGS: Record<OrderDocumentKind, string> = {
   BILL_OF_LADING: 'bill-of-lading',
 };
 
+/** Display name per kind. */
+export const DOC_KIND_LABELS: Record<OrderDocumentKind, string> = {
+  RELEASE_LETTER: 'Release letter',
+  BILL_OF_LADING: 'Bill of Lading',
+};
+
+/**
+ * Where a client's receiver signs on one kind of document — saved once per
+ * client and kind, then stamped onto every future document of that kind.
+ * `sampleUrl` is a short-lived signed link to the page the spots were drawn on.
+ */
+export interface SignatureTemplateDto {
+  kind: OrderDocumentKind;
+  fields: SignatureField[];
+  sampleUrl: string | null;
+  sampleMime: string | null;
+  updatedAt: string;
+}
+
+/** The template summary each order document carries. */
+export interface OrderDocSignatureTemplateDto {
+  fieldCount: number;
+  legs: Array<'PICKUP' | 'DELIVERY'>;
+  updatedAt: string;
+}
+
 export interface OrderDocSignatureDto {
   leg: 'PICKUP' | 'DELIVERY';
   capturedAt: string;
@@ -402,9 +432,13 @@ export interface OrderDocSignatureDto {
    * be parsed (an encrypted PDF, a WebP scan) — the signature still counts.
    */
   signedUrl: string | null;
+  /** Who signed, as typed on the device. Older rows have none. */
+  signerName?: string | null;
 }
 
 export interface OrderDocumentDto {
+  /** Row id — sent as `sampleFromDocumentId` when spots are drawn on this file. */
+  id?: string;
   kind: OrderDocumentKind;
   label: string;
   mime: string;
@@ -416,6 +450,8 @@ export interface OrderDocumentDto {
   signAtDelivery: boolean;
   createdAt: string;
   signatures: OrderDocSignatureDto[];
+  /** This client's saved signature spots for this kind; null (or absent) when none. */
+  signatureTemplate?: OrderDocSignatureTemplateDto | null;
 }
 
 /** GET/POST/PATCH/DELETE /api/consignments/:id/documents[/:kind]. */
@@ -872,6 +908,32 @@ export const api = {
     patch<ClientRecordDto>(`/api/clients/${id}`, payload),
 
   deleteClient: (id: string) => del<void>(`/api/clients/${id}`),
+
+  /* ------------------------------------------- client signature templates */
+  listSignatureTemplates: async (clientId: string) =>
+    (await get<{ templates: SignatureTemplateDto[] }>(`/api/clients/${clientId}/signature-templates`))
+      .templates,
+
+  /** `sampleFromDocumentId` keeps the order document the spots were drawn on as the sample. */
+  saveSignatureTemplate: (
+    clientId: string,
+    kind: OrderDocumentKind,
+    body: { fields: SignatureField[]; sampleFromDocumentId?: string },
+  ) =>
+    put<SignatureTemplateDto>(`/api/clients/${clientId}/signature-templates/${DOC_SLUGS[kind]}`, body),
+
+  /** Multipart, field `file`. */
+  uploadSignatureSample: (clientId: string, kind: OrderDocumentKind, file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return put<SignatureTemplateDto>(
+      `/api/clients/${clientId}/signature-templates/${DOC_SLUGS[kind]}/sample`,
+      body,
+    );
+  },
+
+  deleteSignatureTemplate: (clientId: string, kind: OrderDocumentKind) =>
+    del<void>(`/api/clients/${clientId}/signature-templates/${DOC_SLUGS[kind]}`),
 
   // --- catalogues a rate card prices ---------------------------------------
   // --- zone lists ----------------------------------------------------------

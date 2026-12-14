@@ -1,14 +1,23 @@
-import { useEffect, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 
 import type { Client } from '@/domain/client';
 import { canEditCode } from '@/domain/client';
-import type { CreateClientPayload, UpdateClientPayload } from '@/lib/api';
-import { Button, Input, Modal, Textarea } from '@/ui';
+import { DOC_KIND_LABELS } from '@/lib/api';
+import type {
+  CreateClientPayload,
+  OrderDocumentKind,
+  SignatureTemplateDto,
+  UpdateClientPayload,
+} from '@/lib/api';
+import { Button, ConfirmDialog, Input, Modal, Textarea } from '@/ui';
 import { AddressField } from '@/features/tasks/components/AddressAutocomplete';
 
 import { addressFromForm, formFromClient, sameAddress } from '../clientAddress';
+import { useSignatureTemplates } from '../hooks/useSignatureTemplates';
+import { SignatureSpotsEditor } from './SignatureSpotsEditor';
+import { summarizeFields, type SignatureField } from './signatureSpots';
 import {
   clientFormSchema,
   EMPTY_CLIENT_FORM,
@@ -250,8 +259,133 @@ export function ClientFormDialog({
             />
           </Field>
         </Section>
+
+        {mode === 'edit' && client && (
+          <SignatureSpotsSection clientId={client.id} clientName={client.name} />
+        )}
       </div>
     </Modal>
+  );
+}
+
+const SAMPLE_ACCEPT = 'application/pdf,image/png,image/jpeg';
+const SPOT_KINDS: OrderDocumentKind[] = ['RELEASE_LETTER', 'BILL_OF_LADING'];
+
+/**
+ * Where this client's receivers sign, per document kind. Saved straight to the
+ * server — independent of the dialog's Save button.
+ */
+function SignatureSpotsSection({ clientId, clientName }: { clientId: string; clientName: string }) {
+  const spots = useSignatureTemplates(clientId, clientName);
+  const inputs = useRef<Partial<Record<OrderDocumentKind, HTMLInputElement | null>>>({});
+  const [editing, setEditing] = useState<SignatureTemplateDto | null>(null);
+  const [confirm, setConfirm] = useState<OrderDocumentKind | null>(null);
+  const busy = spots.uploading || spots.saving || spots.removing;
+
+  const pick = async (kind: OrderDocumentKind, file: File | undefined) => {
+    const el = inputs.current[kind];
+    if (el) el.value = '';
+    if (!file) return;
+    const tpl = await spots.uploadSample(kind, file);
+    if (tpl) setEditing(tpl);
+  };
+
+  const save = async (fields: SignatureField[]) => {
+    if (!editing) return;
+    if (await spots.save(editing.kind, fields)) setEditing(null);
+  };
+
+  const remove = async () => {
+    if (!confirm) return;
+    if (await spots.remove(confirm)) {
+      setConfirm(null);
+      setEditing(null);
+    }
+  };
+
+  return (
+    <Section title="Signature spots">
+      <p className="text-[11px] text-muted-foreground">
+        Where the receiver signs on this client&apos;s paperwork. Used on every future document of
+        that type.
+      </p>
+      {SPOT_KINDS.map((kind) => {
+        const tpl = spots.templates.find((t) => t.kind === kind);
+        const summary = tpl ? summarizeFields(tpl.fields) : '';
+        return (
+          <div
+            key={kind}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border bg-muted/40 px-3 py-2"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{DOC_KIND_LABELS[kind]}</div>
+              <div className="text-[11px] text-muted-foreground">
+                {spots.isLoading
+                  ? 'Loading…'
+                  : summary || 'Not set — a signature page is added at the end'}
+              </div>
+            </div>
+            <input
+              ref={(el) => {
+                inputs.current[kind] = el;
+              }}
+              type="file"
+              accept={SAMPLE_ACCEPT}
+              className="hidden"
+              aria-label={`${DOC_KIND_LABELS[kind]} sample`}
+              onChange={(e) => void pick(kind, e.target.files?.[0])}
+            />
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant="utility"
+                size="sm"
+                disabled={busy}
+                onClick={() => inputs.current[kind]?.click()}
+              >
+                Upload sample
+              </Button>
+              {tpl?.sampleUrl && (
+                <Button variant="utility" size="sm" disabled={busy} onClick={() => setEditing(tpl)}>
+                  Edit
+                </Button>
+              )}
+              {tpl && (
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirm(kind)}>
+                  Remove
+                </Button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      <SignatureSpotsEditor
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={`Signature spots · ${editing ? DOC_KIND_LABELS[editing.kind] : ''}`}
+        fileUrl={editing?.sampleUrl ?? null}
+        fileMime={editing?.sampleMime ?? null}
+        initialFields={editing?.fields ?? []}
+        saving={spots.saving}
+        onSave={(fields) => void save(fields)}
+        onRemoveAll={editing ? () => setConfirm(editing.kind) : undefined}
+      />
+
+      <ConfirmDialog
+        open={confirm !== null}
+        title="Remove signature spots?"
+        confirmLabel="Remove"
+        busy={spots.removing}
+        body={
+          <>
+            Future {confirm ? DOC_KIND_LABELS[confirm] : ''} documents from {clientName} get a
+            signature page added at the end instead. Documents already signed are unaffected.
+          </>
+        }
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => void remove()}
+      />
+    </Section>
   );
 }
 
