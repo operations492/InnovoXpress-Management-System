@@ -54,6 +54,9 @@ export const PRECISION: Record<ValueField, number> = {
 
 /** The reason key for overriding the After Hour suggestion. */
 export const AFTER_HOURS_KEY = 'afterHours';
+/** The reason key for a discount on the quote's total; its change row's field is 'discountPct'. */
+export const DISCOUNT_KEY = 'discount';
+const DISCOUNT_FIELD = 'discountPct';
 /** The reason key for one additional service's price. */
 export const serviceKey = (additionalServiceId: string): string => `service:${additionalServiceId}`;
 
@@ -99,8 +102,10 @@ export interface QuoteDraft {
   overrides: Partial<Record<ValueField, number>>;
   /** additionalServiceId → price. */
   serviceOverrides: Record<string, number>;
-  /** reason key (value field, `service:<id>`, `afterHours`) → text. */
+  /** reason key (value field, `service:<id>`, `afterHours`, `discount`) → text. */
   reasons: Record<string, string>;
+  /** % off this quote's total, after tax (0–100). The card side is never discounted. */
+  discountPct: number;
 }
 
 export const EMPTY_DRAFT: QuoteDraft = {
@@ -109,6 +114,7 @@ export const EMPTY_DRAFT: QuoteDraft = {
   overrides: {},
   serviceOverrides: {},
   reasons: {},
+  discountPct: 0,
 };
 
 export const EMPTY_INPUTS: QuoteInputs = {
@@ -221,6 +227,17 @@ function cleanServiceOverrides(
 const positiveKm = (km: number | null): number | null =>
   km !== null && Number.isFinite(km) && km > 0 ? km : null;
 
+/**
+ * The discount at 2dp, capped at 100 — sent only when there is one, so an
+ * absent key means no discount and an undiscounted quote's body is unchanged.
+ */
+function discountOf(d: QuoteDraft): { discountPct?: number } {
+  const raw = d.discountPct;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return {};
+  const pct = roundTo(Math.min(raw, 100), 2);
+  return pct > 0 ? { discountPct: pct } : {};
+}
+
 /** The typed reasons the save needs — only the keys the calculation asked for. */
 function reasonsFor(calc: QuoteCalcDto, d: QuoteDraft): Record<string, string> {
   const out: Record<string, string> = {};
@@ -262,6 +279,7 @@ export function toCalculatePayload(
       d.serviceOverrides,
       (id) => ids.has(id) || (afterHoursServiceId !== null && id === afterHoursServiceId),
     ),
+    ...discountOf(d),
   };
 }
 
@@ -277,6 +295,7 @@ export function toSaveOrderPayload(
     typedKm: positiveKm(d.typedKm),
     overrides: cleanOverrides(d.overrides),
     serviceOverrides: cleanServiceOverrides(d.serviceOverrides, (id) => priced.has(id)),
+    ...discountOf(d),
     reasons: reasonsFor(calc, d),
     calcHash: calc.calcHash,
     fromQuickQuote: o.fromQuickQuote,
@@ -355,7 +374,9 @@ export function draftFromStoredQuote(q: StoredQuoteDto): { inputs: QuoteInputs; 
   }
   const reasons: Record<string, string> = {};
   for (const c of q.changes) {
-    if (!c.automatic) reasons[c.field] = c.reason;
+    if (c.automatic) continue;
+    // The discount's change row is field 'discountPct'; its reason key is 'discount'.
+    reasons[c.field === DISCOUNT_FIELD ? DISCOUNT_KEY : c.field] = c.reason;
   }
 
   return {
@@ -368,6 +389,7 @@ export function draftFromStoredQuote(q: StoredQuoteDto): { inputs: QuoteInputs; 
       overrides,
       serviceOverrides,
       reasons,
+      discountPct: q.final.discountPct ?? 0,
     },
   };
 }

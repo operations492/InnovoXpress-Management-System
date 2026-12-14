@@ -988,6 +988,8 @@ export const api = {
       notes?: string | null;
       /** This invoice only; null goes back to the customer's saved details. */
       billTo?: BillToOverrideDto | null;
+      /** Invoice-level discount % on the total after tax. Admin-only. */
+      discountPct?: number;
     },
   ) => patch<InvoiceDetailDto>(`/api/invoices/${id}`, body),
 
@@ -1835,7 +1837,15 @@ export interface InvoiceLineDto {
   /** CARD for every job not priced from a saved quote. */
   priceSource: 'CARD' | 'QUOTE';
   /** The saved quote this job was priced against, if any. */
-  quote: { id: string; ref: string; version: number; createdAt: string; createdBy: string } | null;
+  quote: {
+    id: string;
+    ref: string;
+    version: number;
+    createdAt: string;
+    createdBy: string;
+    /** The quote's discount % on its total after tax. Missing → 0. */
+    discountPct?: number;
+  } | null;
   /** Why the saved quote was not used (another customer or service level). */
   quoteNote: string | null;
   cardLevyPct: number | null;
@@ -1883,7 +1893,13 @@ export interface InvoiceDto {
   serviceTotal: number;
   levyTotal: number;
   taxTotal: number;
+  /** The amount payable: after tax and after the invoice discount. */
   grandTotal: number;
+  /** Invoice-level discount % on the total after tax. Missing → 0. */
+  discountPct?: number;
+  discountAmount?: number;
+  /** The total after tax, before the discount. */
+  totalBeforeDiscount?: number;
   notes: string | null;
   createdAt: string;
   createdBy: { id: string; email: string } | null;
@@ -2272,7 +2288,13 @@ export interface QuoteTotalsDto {
   lines: QuoteCalcLineDto[];
   subTotal: number;
   taxAmount: number;
+  /** After tax and after the discount. */
   total: number;
+  /** Discount % on the total after tax. Missing → 0. */
+  discountPct?: number;
+  discountAmount?: number;
+  /** The total after tax, before the discount. */
+  totalBeforeDiscount?: number;
 }
 export interface QuoteValueDto {
   card: number | null;
@@ -2587,6 +2609,8 @@ export interface CalculateQuotePayload {
   typedKm: number | null;
   overrides: Partial<Record<QuoteValueField, number>>;
   serviceOverrides: { additionalServiceId: string; price: number }[];
+  /** Discount % on the total after tax; a non-zero value needs `reasons.discount`. */
+  discountPct?: number;
 }
 export interface SaveQuickQuotePayload extends CalculateQuotePayload {
   reasons: Record<string, string>;
@@ -2599,6 +2623,8 @@ export interface SaveOrderQuotePayload {
   typedKm: number | null;
   overrides: Partial<Record<QuoteValueField, number>>;
   serviceOverrides: { additionalServiceId: string; price: number }[];
+  /** Discount % on the total after tax; a non-zero value needs `reasons.discount`. */
+  discountPct?: number;
   reasons: Record<string, string>;
   calcHash: string;
   fromQuickQuote: boolean;

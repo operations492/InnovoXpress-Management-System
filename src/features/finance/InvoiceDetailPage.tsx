@@ -58,6 +58,8 @@ const fig = (n: number) => n.toFixed(2);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** Whole cents: "the same as the rate card" means equal to the cent. */
 const cents = (n: number) => Math.round(n * 100);
+/** A percentage as typed, without float noise or trailing zeros: 5, 7.5, 12.25. */
+const pctLabel = (n: number) => String(Number(n.toFixed(2)));
 
 /** A calendar day (invoiceDate, dueDate) as a date picker wants it: the stored day, as-is. */
 const day = (iso: string) => iso.slice(0, 10);
@@ -193,6 +195,16 @@ export function InvoiceDetailPage() {
     mutationFn: (body: { invoiceDate?: string; dueDate?: string }) =>
       api.updateInvoice(invoiceId, body),
     onSuccess: (r) => landed(r, 'Dates updated'),
+    onError: failed,
+  });
+
+  /** The invoice discount: a percentage off the whole total, after tax. */
+  const setDiscount = useMutation({
+    mutationFn: (discountPct: number) => api.updateInvoice(invoiceId, { discountPct }),
+    onSuccess: (r) => {
+      const pct = r.discountPct ?? 0;
+      landed(r, pct > 0 ? `Discount set to ${pctLabel(pct)}%` : 'Discount removed');
+    },
     onError: failed,
   });
 
@@ -588,6 +600,14 @@ export function InvoiceDetailPage() {
           )}
           <SumRow label="Subtotal" value={subTotal} />
           <SumRow label={taxDiffers ? 'Tax' : `Tax ${inv.taxPct}%`} value={inv.taxTotal} />
+          {/* Taken off the total after tax, so it sits below Tax and above what is payable. */}
+          {(inv.discountAmount ?? 0) > 0 && (
+            <SumRow
+              label={`Discount (${pctLabel(inv.discountPct ?? 0)}%)`}
+              value={inv.discountAmount ?? 0}
+              minus
+            />
+          )}
           <div className="mt-2 flex items-end justify-between gap-3 border-t border-dashed border-input pt-2.5">
             <span className="text-[14px] font-bold text-foreground">Grand total</span>
             <span className="whitespace-nowrap">
@@ -615,6 +635,14 @@ export function InvoiceDetailPage() {
               )}
             </div>
           )}
+          {/* Keyed on the saved value so the box resets whenever the server answers. */}
+          <DiscountField
+            key={inv.discountPct ?? 0}
+            value={inv.discountPct ?? 0}
+            disabled={locked}
+            busy={setDiscount.isPending}
+            onApply={(pct) => setDiscount.mutate(pct)}
+          />
         </div>
       </section>
 
@@ -710,7 +738,11 @@ export function InvoiceDetailPage() {
                     <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.serviceTotal)}</td>
                     {showLevy && <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.levyTotal)}</td>}
                     <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.taxTotal)}</td>
-                    <td className={cn(TF, RIGHT, PIN, 'pr-4')}>{fig(inv.grandTotal)}</td>
+                    {/* The sum of the job totals above it — before the invoice
+                        discount, which is taken off the whole and shown in the summary. */}
+                    <td className={cn(TF, RIGHT, PIN, 'pr-4')}>
+                      {fig(inv.totalBeforeDiscount ?? inv.grandTotal)}
+                    </td>
                   </tr>
                 </tfoot>
               </table>
@@ -1068,12 +1100,81 @@ function DateField({
   );
 }
 
-/** One line of the summary strip's money column. */
-function SumRow({ label, value }: { label: string; value: number }) {
+/** One line of the summary strip's money column. `minus` shows an amount taken off. */
+function SumRow({ label, value, minus }: { label: string; value: number; minus?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-0.5">
       <span className="text-muted-foreground">{label}</span>
-      <span className={cn(NUM, 'text-foreground')}>{money(value)}</span>
+      <span className={cn(NUM, 'text-foreground')}>
+        {minus ? `−${money(value)}` : money(value)}
+      </span>
+    </div>
+  );
+}
+
+/** Up to 100, at most two decimals. Empty reads as 0, i.e. no discount. */
+const DISCOUNT = /^(\d{1,3}(\.\d{0,2})?|\.\d{1,2})$/;
+
+/*
+ * The invoice discount, a percentage off the total after tax. Applied with a
+ * button (or Enter) rather than on change: a typed number passes through
+ * half-finished states — "1", "12", "12." — that must not each be saved.
+ * Disabled once the invoice is approved, like every other edit.
+ */
+function DiscountField({
+  value,
+  disabled,
+  busy,
+  onApply,
+}: {
+  value: number;
+  disabled: boolean;
+  busy: boolean;
+  onApply: (pct: number) => void;
+}) {
+  const [draft, setDraft] = useState(value > 0 ? pctLabel(value) : '');
+  const text = draft.trim();
+  const pct = text === '' ? 0 : Number(text);
+  const valid = (text === '' || DISCOUNT.test(text)) && pct >= 0 && pct <= 100;
+  const changed = cents(pct) !== cents(value);
+  const canApply = !disabled && !busy && valid && changed;
+  const apply = () => {
+    if (canApply) onApply(Number(pct.toFixed(2)));
+  };
+
+  return (
+    <div className="mt-2.5 flex items-center justify-between gap-3">
+      <label htmlFor="invoice-discount" className="text-muted-foreground">
+        Discount %
+      </label>
+      <span className="flex items-center gap-1.5">
+        <Input
+          id="invoice-discount"
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={100}
+          step={0.01}
+          placeholder="0"
+          align="right"
+          value={draft}
+          disabled={disabled || busy}
+          aria-invalid={!valid || undefined}
+          title={valid ? undefined : 'A percentage from 0 to 100, at most two decimals'}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              apply();
+            }
+          }}
+          style={{ width: 84 }}
+          inputStyle={{ height: 30, fontSize: 13 }}
+        />
+        <Button variant="utility" size="sm" disabled={!canApply} onClick={apply}>
+          Apply
+        </Button>
+      </span>
     </div>
   );
 }

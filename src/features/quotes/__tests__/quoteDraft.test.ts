@@ -328,6 +328,7 @@ describe('draftFromStoredQuote', () => {
       overrides: { ratePerKm: 2.5 },
       serviceOverrides: { lg: 2 },
       reasons: { ratePerKm: 'Long haul', 'service:lg': 'Loyal customer', afterHours: 'Late dock' },
+      discountPct: 0,
     });
     const p = toCalculatePayload(inputs, draft);
     expect(p.overrides).toEqual({ ratePerKm: 2.5 });

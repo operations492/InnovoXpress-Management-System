@@ -13,6 +13,7 @@ import { Badge, Button, Card, DataTable, Icon, Input, Switch, type ColumnDef } f
 import type { QuoteMatchDto, QuoteServiceDto, QuoteTotalsDto, ServiceCardSource } from '@/lib/api';
 import {
   AFTER_HOURS_KEY,
+  DISCOUNT_KEY,
   PRECISION,
   VALUE_FIELDS,
   VALUE_LABELS,
@@ -83,10 +84,26 @@ export function MatchLine({ match, editable }: { match: QuoteMatchDto; editable:
   );
 }
 
-/** One column of totals: lines, Sub total, tax, Total. */
-export function TotalsColumn({ title, totals, chip }: { title: string; totals: QuoteTotalsDto; chip?: string | null }) {
+/**
+ * One column of totals: lines, Sub total, tax, Total. A discount (this quote
+ * only, taken off after tax) adds "Total before discount" and the discount row
+ * before Total, which is then the discounted figure.
+ */
+export function TotalsColumn({
+  title,
+  totals,
+  chip,
+  discountReason,
+}: {
+  title: string;
+  totals: QuoteTotalsDto;
+  chip?: string | null;
+  discountReason?: string;
+}) {
   const body = totals.lines.filter((l) => l.kind !== 'TAX');
   const tax = totals.lines.filter((l) => l.kind === 'TAX');
+  const discount = totals.discountAmount ?? 0;
+  const discountPct = Number((totals.discountPct ?? 0).toFixed(2));
   return (
     <div className="min-w-0 flex-1 rounded-md border p-3" data-testid={`totals-${title}`}>
       <div className="mb-2 font-mono text-xs uppercase tracking-wide text-muted-foreground">{title}</div>
@@ -113,6 +130,21 @@ export function TotalsColumn({ title, totals, chip }: { title: string; totals: Q
             <span className="shrink-0 tabular-nums">{money(l.amount)}</span>
           </li>
         ))}
+        {discount > 0 && (
+          <>
+            <li className="flex justify-between gap-3 border-t pt-1.5">
+              <span>Total before discount</span>
+              <span className="tabular-nums">{money(totals.totalBeforeDiscount ?? totals.total + discount)}</span>
+            </li>
+            <li className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div>Discount ({discountPct}%)</div>
+                {discountReason && <div className="text-xs text-muted-foreground">{discountReason}</div>}
+              </div>
+              <span className="shrink-0 tabular-nums">−{money(discount)}</span>
+            </li>
+          </>
+        )}
         <li className="flex items-center justify-between gap-3 border-t pt-1.5 font-semibold">
           <span>Total</span>
           <span className="flex items-center gap-2">
@@ -125,8 +157,17 @@ export function TotalsColumn({ title, totals, chip }: { title: string; totals: Q
   );
 }
 
-/** Rate card vs this quote, side by side. */
-export function QuoteTotals({ card, final }: { card: QuoteTotalsDto | null; final: QuoteTotalsDto }) {
+/** Rate card vs this quote, side by side. Only this quote is ever discounted. */
+export function QuoteTotals({
+  card,
+  final,
+  discountReason,
+}: {
+  card: QuoteTotalsDto | null;
+  final: QuoteTotalsDto;
+  /** Shown under the discount row; SavedQuoteView passes the 'discountPct' change's reason. */
+  discountReason?: string;
+}) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
       {card && <TotalsColumn title="Rate card" totals={card} />}
@@ -134,6 +175,7 @@ export function QuoteTotals({ card, final }: { card: QuoteTotalsDto | null; fina
         title="This quote"
         totals={final}
         chip={card ? `${signedMoney(final.total - card.total)} vs rate card` : null}
+        discountReason={discountReason}
       />
     </div>
   );
@@ -172,12 +214,15 @@ function NumberBox({
   step,
   label,
   disabled,
+  max,
 }: {
   value: number | null;
   onValue: (v: number | null) => void;
   step: number;
   label: string;
   disabled?: boolean;
+  /** Values above it are kept as typed but never committed. */
+  max?: number;
 }) {
   const [text, setText] = useState<string | null>(null);
   const shown = value === null ? '' : String(value);
@@ -186,6 +231,7 @@ function NumberBox({
       type="number"
       inputMode="decimal"
       min={0}
+      max={max}
       step={step}
       align="right"
       aria-label={label}
@@ -198,19 +244,29 @@ function NumberBox({
         setText(raw);
         if (raw.trim() === '') return onValue(null);
         const n = Number(raw);
-        if (Number.isFinite(n) && n >= 0) onValue(n);
+        if (Number.isFinite(n) && n >= 0 && (max === undefined || n <= max)) onValue(n);
       }}
       style={{ width: 120 }}
     />
   );
 }
 
-function ReasonBox({ quote, reasonKey, label }: { quote: UseQuoteDraft; reasonKey: string; label: string }) {
+function ReasonBox({
+  quote,
+  reasonKey,
+  label,
+  placeholder = 'Why is this different from the rate card?',
+}: {
+  quote: UseQuoteDraft;
+  reasonKey: string;
+  label: string;
+  placeholder?: string;
+}) {
   return (
     <Input
       value={quote.draft.reasons[reasonKey] ?? ''}
       onChange={(e) => quote.setReason(reasonKey, e.target.value)}
-      placeholder="Why is this different from the rate card?"
+      placeholder={placeholder}
       maxLength={300}
       aria-label={`Reason for ${label}`}
     />
@@ -436,7 +492,30 @@ export function QuoteEditor({ quote, afterHoursTimesHint }: QuoteEditorProps) {
         </div>
       )}
 
-      {/* 7. Totals */}
+      {/* 7. Discount — % off this quote's total after tax; the card side is never discounted. */}
+      <div className="flex flex-col gap-2">
+        <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          Discount %
+          <NumberBox
+            value={draft.discountPct ?? 0}
+            onValue={(v) => quote.setDiscountPct(v)}
+            step={0.01}
+            max={100}
+            label="Discount %"
+          />
+          <span className="text-xs font-normal text-muted-foreground">Off this quote's total, after tax</span>
+        </label>
+        {(draft.discountPct ?? 0) > 0 && (
+          <ReasonBox
+            quote={quote}
+            reasonKey={DISCOUNT_KEY}
+            label="Discount"
+            placeholder="Why is this discount given?"
+          />
+        )}
+      </div>
+
+      {/* 7a. Totals */}
       <QuoteTotals card={calc.card} final={calc.final} />
 
       {/* 8. Waiting terms */}
