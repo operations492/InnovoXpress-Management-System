@@ -810,6 +810,13 @@ export interface RouteDto {
   sent?: { at: string; version: number } | null;
   /** The plan was edited after it was last sent. */
   changedSinceSent?: boolean;
+  /**
+   * False when the line is straight segments and the km/time are from before the
+   * last change — recalculate to get road figures again. Optional for older backends.
+   */
+  accurate?: boolean;
+  /** When the road line and figures were last calculated by the engine. */
+  calculatedAt?: string | null;
 }
 
 /** What the optimiser WOULD do. Applying it is a separate reorder. */
@@ -819,8 +826,9 @@ export interface RouteOptimiseDto {
   version: number;
   unchanged: boolean;
   current: { distanceM: number | null; durationS: number | null };
-  proposed: { distanceM: number; durationS: number };
-  saves: { distanceM: number; durationS: number };
+  /** Null when the engine could not measure the proposed order. */
+  proposed: { distanceM: number | null; durationS: number | null };
+  saves: { distanceM: number | null; durationS: number | null };
 }
 
 /**
@@ -832,6 +840,13 @@ export interface BulkAssignResultDto {
   assigned: string[];
   failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
   counts: { requested: number; assigned: number; failed: number };
+}
+
+/** Bulk unassign, reported per order like bulk assign — no rollback. */
+export interface BulkUnassignResultDto {
+  unassigned: string[];
+  failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
+  counts: { requested: number; unassigned: number; failed: number };
 }
 
 export interface RoutePlaceInput {
@@ -1199,6 +1214,9 @@ export const api = {
   assignBulk: (consignmentIds: string[], driverId: string) =>
     post<BulkAssignResultDto>('/api/consignments/assign-bulk', { consignmentIds, driverId }),
 
+  unassignBulk: (consignmentIds: string[]) =>
+    post<BulkUnassignResultDto>('/api/consignments/unassign-bulk', { consignmentIds }),
+
   createRoute: (payload: {
     driverId: string;
     consignmentIds: string[];
@@ -1211,8 +1229,17 @@ export const api = {
   routeForDriver: (driverId: string) =>
     get<{ route: RouteDto | null }>(`/api/routes/driver/${driverId}`),
 
-  reorderRoute: (routeId: string, consignmentIds: string[], version: number) =>
-    patch<RouteDto>(`/api/routes/${routeId}/sequence`, { consignmentIds, version }),
+  /** `recalculate` asks the engine for a fresh road line; sent only when true. */
+  reorderRoute: (routeId: string, consignmentIds: string[], version: number, recalculate?: boolean) =>
+    patch<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/sequence`, {
+      consignmentIds,
+      version,
+      ...(recalculate ? { recalculate: true } : {}),
+    }),
+
+  /** Redraw the saved order on the road. Same shape as `reorderRoute`; a stale version is a 409. */
+  recalculateRoute: (routeId: string, version: number) =>
+    post<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/recalculate`, { version }),
 
   optimiseRoute: (routeId: string) =>
     post<RouteOptimiseDto>(`/api/routes/${routeId}/optimise`, {}),

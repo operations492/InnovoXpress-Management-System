@@ -15,6 +15,7 @@ import { createContext, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { BulkUnassignResultDto } from '@/lib/api';
 import type { Task, TaskItem } from '@/domain/types';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
@@ -30,12 +31,22 @@ export const CONSIGNMENT_QUOTES_KEY = ['consignment-quotes'] as const;
 /** One page is plenty at this volume; filtering stays client-side in derive.ts. */
 const PAGE_SIZE = 100;
 
+/**
+ * `Error.name` of a bulk assign that left some orders unassigned. Its message is
+ * already the whole summary ("2 of 3 assigned. Not assigned: …"), so the toast
+ * shows it as-is rather than prefixing "Could not assign".
+ */
+export const PARTIAL_ASSIGN_ERROR = 'PartialAssignError';
+
 interface TasksStore {
   tasks: Task[];
   loading: boolean;
   error: Error | null;
-  assign: (ids: string[], driverId: string) => void;
+  /** `onError` is optional and additive: existing callers keep their fire-and-forget call. */
+  assign: (ids: string[], driverId: string, onError?: (error: unknown) => void) => void;
   unassign: (id: string) => void;
+  /** Resolves with the server's per-order result; rejects only if the request itself fails. */
+  unassignMany: (ids: string[]) => Promise<BulkUnassignResultDto>;
   changeStatus: (id: string, status: TaskStatus) => void;
   create: (values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
   update: (id: string, values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
@@ -75,13 +86,35 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   };
 
   const assignM = useMutation({
-    mutationFn: ({ id, driverId }: { id: string; driverId: string }) =>
-      api.assignDriver(id, driverId),
-    onSuccess: invalidateAll,
+    mutationFn: async ({ ids, driverId }: { ids: string[]; driverId: string }) => {
+      const [first] = ids;
+      if (ids.length === 1 && first) {
+        await api.assignDriver(first, driverId);
+        return;
+      }
+      // One request for the whole selection; the server assigns what it can and
+      // names each order it refused, so a partial result is reported, not hidden.
+      const res = await api.assignBulk(ids, driverId);
+      if (res.failed.length > 0) {
+        const assigned = res.assigned.length;
+        const requested = assigned + res.failed.length;
+        const misses = res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ');
+        const err = new Error(`${assigned} of ${requested} assigned. Not assigned: ${misses}`);
+        err.name = PARTIAL_ASSIGN_ERROR;
+        throw err;
+      }
+    },
+    // Settled, not success: a partial bulk assign throws yet still moved orders.
+    onSettled: invalidateAll,
   });
 
   const unassignM = useMutation({
     mutationFn: (id: string) => api.unassignDriver(id),
+    onSuccess: invalidateAll,
+  });
+
+  const unassignManyM = useMutation({
+    mutationFn: (ids: string[]) => api.unassignBulk(ids),
     onSuccess: invalidateAll,
   });
 
@@ -113,16 +146,16 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       tasks: list.data ?? [],
       loading: list.isLoading,
       error: (list.error as Error | null) ?? null,
-      assigning: assignM.isPending || unassignM.isPending,
+      assigning: assignM.isPending || unassignM.isPending || unassignManyM.isPending,
 
-      // Bulk assign is deliberately not wired: the API assigns one order per
-      // request and partial failure across a selection has no UI to report it.
-      // The popover disables its Assign button when more than one is selected.
-      assign: (ids, driverId) => {
-        const [first] = ids;
-        if (first) assignM.mutate({ id: first, driverId });
+      // One id keeps the single-order endpoint; a selection goes through
+      // assign-bulk, and any order it refused rejects with a summary naming it.
+      assign: (ids, driverId, onError) => {
+        if (ids.length === 0) return;
+        assignM.mutate({ ids, driverId }, { onError: (e) => onError?.(e) });
       },
       unassign: (id) => unassignM.mutate(id),
+      unassignMany: (ids) => unassignManyM.mutateAsync(ids),
       changeStatus: (id, status) => statusM.mutate({ id, status }),
 
       create: async (values, items) => {
@@ -137,7 +170,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       // There is no remove: deleting a consignment is not an API the backend
       // exposes — orders are operational history, not rows to remove.
     }),
-    [list.data, list.isLoading, list.error, assignM, unassignM, statusM, createM, updateM],
+    [list.data, list.isLoading, list.error, assignM, unassignM, unassignManyM, statusM, createM, updateM],
   );
 
   return <TasksContext.Provider value={value}>{children}</TasksContext.Provider>;

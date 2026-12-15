@@ -5,6 +5,7 @@ import type { RowTotals } from '@/domain/derive';
 export interface ToolbarActions {
   onNewTask: () => void;
   onAssign: () => void;
+  onUnassign: () => void;
   onTableSettings: () => void;
   onEditFirst: () => void;
   onClearSelection: () => void;
@@ -32,6 +33,9 @@ export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }
       <div className="flex items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
         <Button size="sm" variant="utility" leadingIcon={<Icon name="user" size={15} />} onClick={actions.onAssign}>
           Assign
+        </Button>
+        <Button size="sm" variant="utility" leadingIcon={<Icon name="x" size={15} />} onClick={actions.onUnassign}>
+          Unassign
         </Button>
 
         <div className="flex-1" />

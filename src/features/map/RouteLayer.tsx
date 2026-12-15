@@ -1,4 +1,5 @@
 import { Marker, Polyline, Tooltip } from 'react-leaflet';
+import type { PathOptions } from 'leaflet';
 import type { RouteDto } from '@/lib/api';
 import { placeIcon } from '@/components/map/markers';
 import { routeStopState, seqIcon } from './pins/pinIcon';
@@ -12,7 +13,19 @@ import { routeStopState, seqIcon } from './pins/pinIcon';
  *
  * The line is drawn as a casing plus a stroke because a single thin line disappears
  * over a busy city map, and it sits under the markers so the numbers stay readable.
+ *
+ * When `accurate === false` the points are straight segments between the stops (a
+ * change was saved without a metered routing call), so the stroke is dashed and
+ * muted: it shows the order, not the road.
  */
+
+// Module-level so a poll does not hand react-leaflet a fresh object each render,
+// which would call setStyle() on the line every tick.
+const CASING: PathOptions = { color: '#ffffff', weight: 8, opacity: 0.9 };
+const STROKE: PathOptions = { color: '#4B3FCF', weight: 4, opacity: 0.95 };
+const CASING_ROUGH: PathOptions = { color: '#ffffff', weight: 7, opacity: 0.6 };
+const STROKE_ROUGH: PathOptions = { color: '#4B3FCF', weight: 3, opacity: 0.55, dashArray: '6 8' };
+
 interface RouteLayerProps {
   route: RouteDto;
   /** Highlighted stop, kept in step with the sidebar. */
@@ -21,18 +34,19 @@ interface RouteLayerProps {
 }
 
 export function RouteLayer({ route, activeConsignmentId, onSelectStop }: RouteLayerProps) {
+  const rough = route.accurate === false;
   return (
     <>
       {route.points.length > 1 && (
         <>
           <Polyline
             positions={route.points}
-            pathOptions={{ color: '#ffffff', weight: 8, opacity: 0.9 }}
+            pathOptions={rough ? CASING_ROUGH : CASING}
             interactive={false}
           />
           <Polyline
             positions={route.points}
-            pathOptions={{ color: '#4B3FCF', weight: 4, opacity: 0.95 }}
+            pathOptions={rough ? STROKE_ROUGH : STROKE}
             interactive={false}
           />
         </>

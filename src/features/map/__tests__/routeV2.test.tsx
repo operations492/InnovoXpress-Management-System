@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { RouteDto, RouteStopDto } from '@/lib/api';
+import type { RouteDto, RouteOptimiseDto, RouteStopDto } from '@/lib/api';
 import { RoutePanel } from '../sidebar/RoutePanel';
 
 /**
@@ -12,15 +12,18 @@ import { RoutePanel } from '../sidebar/RoutePanel';
  * alone — no query client, no map.
  */
 
-const { sendMutate, removeMutate } = vi.hoisted(() => ({
+const { sendMutate, removeMutate, recalculateMutate } = vi.hoisted(() => ({
   sendMutate: vi.fn(),
   removeMutate: vi.fn(),
+  recalculateMutate: vi.fn(),
 }));
 
 vi.mock('../hooks/usePlannedRoute', () => ({
   useRouteActions: () => ({
     send: { mutate: sendMutate, isPending: false },
     removeStop: { mutate: removeMutate, isPending: false },
+    recalculate: { mutate: recalculateMutate, isPending: false },
+    unassignBulk: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false },
   }),
 }));
 
@@ -78,11 +81,11 @@ function route(overrides: Partial<RouteDto> = {}): RouteDto {
   };
 }
 
-function renderPanel(r: RouteDto) {
+function renderPanel(r: RouteDto, proposal: RouteOptimiseDto | null = null) {
   return render(
     <RoutePanel
       route={r}
-      proposal={null}
+      proposal={proposal}
       busy={false}
       error={null}
       onReorder={vi.fn()}
@@ -99,6 +102,7 @@ describe('RoutePanel — route planning v2', () => {
   beforeEach(() => {
     sendMutate.mockReset();
     removeMutate.mockReset();
+    recalculateMutate.mockReset();
   });
 
   it('shows a draft with a Send to driver button that sends this route', async () => {
@@ -135,5 +139,54 @@ describe('RoutePanel — route planning v2', () => {
 
     expect(screen.getAllByText('Next')).toHaveLength(1);
     expect(screen.getAllByLabelText('Delivered')).toHaveLength(2);
+  });
+
+  it('flags an inaccurate route, and Recalculate re-measures this version', async () => {
+    renderPanel(route({ accurate: false }));
+
+    expect(screen.getByTestId('route-not-accurate')).toHaveTextContent('Route not accurate');
+    await userEvent.click(screen.getByRole('button', { name: /recalculate/i }));
+    expect(recalculateMutate).toHaveBeenCalledTimes(1);
+    expect(recalculateMutate.mock.calls[0][0]).toEqual({ routeId: 'route-1', version: 3 });
+  });
+
+  it('does not flag a route the engine measured', () => {
+    renderPanel(route({ accurate: true }));
+
+    expect(screen.queryByTestId('route-not-accurate')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /recalculate/i })).not.toBeInTheDocument();
+  });
+
+  it('offers Resend to driver once a sent route has changed', async () => {
+    renderPanel(
+      route({ sent: { at: '2026-12-15T14:30:00.000Z', version: 2 }, changedSinceSent: true }),
+    );
+
+    const resend = screen.getByRole('button', { name: /resend to driver/i });
+    await userEvent.click(resend);
+    expect(sendMutate).toHaveBeenCalledTimes(1);
+    expect(sendMutate.mock.calls[0][0]).toBe('route-1');
+  });
+
+  it('shows no Resend while the sent route is unchanged', () => {
+    renderPanel(route({ sent: { at: '2026-12-15T14:30:00.000Z', version: 3 }, changedSinceSent: false }));
+
+    expect(screen.queryByRole('button', { name: /resend to driver/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a dash, never NaN or 0, when the optimiser could not measure the saving', () => {
+    renderPanel(route(), {
+      routeId: 'route-1',
+      consignmentIds: ['c3', 'c5', 'c4'],
+      version: 3,
+      unchanged: false,
+      current: { distanceM: null, durationS: null },
+      proposed: { distanceM: null, durationS: null },
+      saves: { distanceM: null, durationS: null },
+    });
+
+    const box = screen.getByTestId('route-proposal');
+    expect(box).toHaveTextContent('—');
+    expect(box).not.toHaveTextContent(/NaN|\b0 km|\b0 min/);
   });
 });

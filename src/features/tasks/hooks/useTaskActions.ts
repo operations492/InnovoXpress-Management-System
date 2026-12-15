@@ -8,9 +8,10 @@
  */
 import { useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useTasksStore } from '@/store/TasksProvider';
+import { PARTIAL_ASSIGN_ERROR, useTasksStore } from '@/store/TasksProvider';
 import { useToast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
+import type { BulkUnassignResultDto } from '@/lib/api';
 import { MappingError } from '@/domain/mappers';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
@@ -43,9 +44,19 @@ export function useTaskActions() {
   return useMemo(
     () => ({
       assign: (ids: string[], driverId: string) => {
-        store.assign(ids, driverId);
+        // A partial bulk assign's message is already the summary; anything else
+        // is a refusal of the whole request.
+        store.assign(ids, driverId, (e) =>
+          flash(
+            e instanceof Error && e.name === PARTIAL_ASSIGN_ERROR
+              ? e.message
+              : `Could not assign: ${reason(e)}`,
+          ),
+        );
       },
       unassign: (id: string) => store.unassign(id),
+      /** Resolves with the per-order result for the caller to summarise; rejects if the request fails. */
+      unassignMany: (ids: string[]): Promise<BulkUnassignResultDto> => store.unassignMany(ids),
       changeStatus: (id: string, status: TaskStatus) => {
         store.changeStatus(id, status);
       },

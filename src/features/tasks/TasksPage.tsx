@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, Icon, SplitButton, Tabs } from '@/ui';
+import { Button, ConfirmDialog, Icon, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
@@ -66,6 +66,8 @@ export function TasksPage() {
   const [showTableSettings, setShowTableSettings] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTaskId, setAssignTaskId] = useState<string | null>(null); // null = bulk
+  const [unassignConfirmOpen, setUnassignConfirmOpen] = useState(false);
+  const [unassignBusy, setUnassignBusy] = useState(false);
 
   // Quick quote, and the quote it hands to the New consignment window.
   const [quickQuoteOpen, setQuickQuoteOpen] = useState(false);
@@ -152,6 +154,7 @@ export function TasksPage() {
     () => ({
       onNewTask: () => setShowNewTask((s) => !s),
       onAssign: () => (selection.selected.length ? openAssign(null) : needSelection()),
+      onUnassign: () => (selection.selected.length ? setUnassignConfirmOpen(true) : needSelection()),
       onTableSettings: () => setShowTableSettings(true),
       onEditFirst: () => (rows.length ? setCardId(rows[0].id) : needSelection()),
       onClearSelection: selection.clear,
@@ -195,6 +198,42 @@ export function TasksPage() {
   const doChangeStatus = (status: TaskStatus) => {
     if (statusId) actions.changeStatus(statusId, status);
     setStatusId(null);
+  };
+  // Offered only while the order is still Assigned: once a driver has started,
+  // the server refuses to take the job back.
+  const statusUnassign =
+    statusTask && statusTask.status === 'ASSIGNED'
+      ? {
+          driverName: statusTask.driverAssigned ? statusTask.driver : null,
+          // Through the bulk endpoint so a refusal (e.g. the driver already
+          // started) comes back as a message the modal shows inline; the modal
+          // closes itself on success.
+          onUnassign: async () => {
+            const r = await actions.unassignMany([statusTask.id]);
+            if (r.counts.failed > 0) throw new Error(r.failed[0]?.message ?? 'Could not unassign');
+          },
+        }
+      : undefined;
+
+  /* -------------------------------------------------------- Bulk unassign */
+  const unassignCount = selection.selected.length;
+  const doUnassignMany = async () => {
+    const ids = selection.selected;
+    if (!ids.length) return;
+    setUnassignBusy(true);
+    try {
+      const { counts, failed } = await actions.unassignMany(ids);
+      const skipped = failed.length
+        ? ` · ${counts.failed} skipped: ${failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ')}`
+        : '';
+      flash(`${counts.unassigned} unassigned${skipped}`);
+      selection.clear();
+    } catch (e) {
+      flash(`Could not unassign: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setUnassignBusy(false);
+      setUnassignConfirmOpen(false);
+    }
   };
 
   /* ------------------------------------------------------------------- Card */
@@ -306,7 +345,24 @@ export function TasksPage() {
         pending={assigning}
         lockedReason={assignLocked}
       />
-      <ChangeStatusModal open={!!statusId} task={statusTask} onClose={() => setStatusId(null)} onSave={doChangeStatus} />
+      <ChangeStatusModal
+        open={!!statusId}
+        task={statusTask}
+        onClose={() => setStatusId(null)}
+        onSave={doChangeStatus}
+        unassign={statusUnassign}
+      />
+      <ConfirmDialog
+        open={unassignConfirmOpen}
+        title={`Unassign ${unassignCount} orders?`}
+        body="Only orders still Assigned are changed — orders a driver has already started are skipped. Their drivers are told the job was removed."
+        confirmLabel="Unassign"
+        busy={unassignBusy}
+        onConfirm={doUnassignMany}
+        onCancel={() => {
+          if (!unassignBusy) setUnassignConfirmOpen(false);
+        }}
+      />
       <TaskCardModal
         open={!!cardId}
         task={cardTask}

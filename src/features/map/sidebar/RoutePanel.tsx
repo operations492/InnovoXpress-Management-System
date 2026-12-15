@@ -16,12 +16,15 @@ import { routeStopState } from '../pins/pinIcon';
  * mid-drag. Neither is a fallback for the other.
  *
  * Reordering is applied optimistically to the local list so the numbers move under
- * the cursor, then sent. The server's response replaces it — including a recomputed
- * distance and time, which is the honest cost of the order the operator chose even
- * when that is worse than the optimiser's.
+ * the cursor, then saved. Routing is metered, so a change (reorder, remove, an order
+ * unassigned) costs no routing call: the server answers `accurate: false`, the line
+ * is straight segments and the km/time are the ones from before the change. The
+ * operator presses Recalculate (one call) when the order is settled — the honest
+ * cost of the order they chose, even when that is worse than the optimiser's.
  *
- * A route starts as a DRAFT the driver cannot see. "Send to driver" publishes it;
- * every change after that reaches the phone on its own, and the header says so.
+ * A route starts as a DRAFT the driver cannot see. "Send to driver" publishes it.
+ * Changes after that do NOT reach the phone on their own: the header says the driver
+ * still has the sent version, and "Resend to driver" publishes the new one.
  */
 
 interface RoutePanelProps {
@@ -77,8 +80,20 @@ export function RoutePanel({
     if (error) setActionError(null);
   }, [error]);
 
-  const working = busy || actions.send.isPending || actions.removeStop.isPending;
+  const working =
+    busy || actions.send.isPending || actions.removeStop.isPending || actions.recalculate.isPending;
   const shownError = actionError ?? error;
+  /** The line is straight segments and the totals predate the last change. */
+  const stale = route.accurate === false;
+  const changedSinceSent = Boolean(route.sent && route.changedSinceSent);
+  const sentAt = route.sent
+    ? formatInZone(route.sent.at, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : null;
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= order.length || from === to) return;
@@ -94,6 +109,14 @@ export function RoutePanel({
     actions.send.mutate(route.id, {
       onError: (err) => setActionError((err as Error).message),
     });
+  };
+
+  const recalculate = () => {
+    setActionError(null);
+    actions.recalculate.mutate(
+      { routeId: route.id, version: route.version },
+      { onError: (err) => setActionError((err as Error).message) },
+    );
   };
 
   const askRemove = (stop: RouteStopDto) => {
@@ -133,26 +156,22 @@ export function RoutePanel({
             Planned route · {route.stops.length} stops
           </span>
           <span className="text-[11px] tabular-nums text-muted-foreground">
-            {totals.km === null ? '—' : `${totals.km.toFixed(1)} km`}
-            {totals.mins === null ? '' : ` · ${formatMins(totals.mins)}`}
+            <span data-testid="route-totals" className={cn(stale && 'opacity-60')}>
+              {totals.km === null ? '—' : `${totals.km.toFixed(1)} km`}
+              {totals.mins === null ? '' : ` · ${formatMins(totals.mins)}`}
+              {stale && (totals.km !== null || totals.mins !== null) && ' (before changes)'}
+            </span>
             {route.sequenceSource === 'MANUAL' && ' · your order'}
           </span>
           <span data-testid="route-sent-state" className="text-[11px]">
-            {route.sent ? (
-              <span className="text-foreground">
-                Sent{' '}
-                {formatInZone(route.sent.at, {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
+            {changedSinceSent ? (
+              <span className="text-warning">
+                Changed since sent — the driver still has the {sentAt} version
               </span>
+            ) : route.sent ? (
+              <span className="text-foreground">Sent {sentAt}</span>
             ) : (
               <span className="text-muted-foreground">DRAFT — not sent</span>
-            )}
-            {route.sent && route.changedSinceSent && (
-              <span className="text-warning"> · updated after sending</span>
             )}
           </span>
         </div>
@@ -174,6 +193,29 @@ export function RoutePanel({
           </Button>
         </div>
       </div>
+
+      {stale && (
+        // Routing is metered, so a change never calls it on its own. The operator
+        // decides when the order is settled enough to pay for an accurate line.
+        <div
+          data-testid="route-not-accurate"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md bg-warning/10 px-2.5 py-2"
+        >
+          <p className="min-w-0 flex-1 text-[11px] text-warning">
+            Route not accurate — the order changed since it was calculated.
+          </p>
+          <Button
+            variant="utility"
+            size="sm"
+            className="shrink-0 max-md:min-h-9"
+            onClick={recalculate}
+            disabled={working}
+          >
+            <Icon name="refresh" size={13} />
+            {actions.recalculate.isPending ? 'Recalculating…' : 'Recalculate'}
+          </Button>
+        </div>
+      )}
 
       {progress && (
         <div className="flex flex-col gap-1 px-1">
@@ -224,8 +266,14 @@ export function RoutePanel({
             <>
               <p className="text-[11px] text-foreground">
                 A different order would save{' '}
-                <b className="tabular-nums">{formatMins(Math.round(proposal.saves.durationS / 60))}</b>
-                {proposal.saves.distanceM > 0 && (
+                {/* Either figure may be null when the engine could not measure the
+                    proposal: show a dash, never NaN or a made-up 0. */}
+                <b className="tabular-nums">
+                  {proposal.saves.durationS == null
+                    ? '—'
+                    : formatMins(Math.round(proposal.saves.durationS / 60))}
+                </b>
+                {proposal.saves.distanceM != null && proposal.saves.distanceM > 0 && (
                   <>
                     {' '}
                     and <b className="tabular-nums">{(proposal.saves.distanceM / 1000).toFixed(1)} km</b>
@@ -384,8 +432,7 @@ export function RoutePanel({
       </ol>
 
       {!route.sent && (
-        // Until this is pressed the route is a draft the driver cannot see. After it,
-        // every change reaches the phone on its own — there is no second "send".
+        // Until this is pressed the route is a draft the driver cannot see.
         <Button
           variant="primary"
           size="sm"
@@ -396,6 +443,28 @@ export function RoutePanel({
           <Icon name="send" size={13} />
           {actions.send.isPending ? 'Sending…' : 'Send to driver'}
         </Button>
+      )}
+
+      {changedSinceSent && (
+        // Changes after sending stay here until the operator publishes them — the
+        // phone keeps the sent version, so a half-finished edit never reaches a driver.
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Button
+            variant="primary"
+            size="sm"
+            className="min-w-[9rem] flex-1 max-md:min-h-9"
+            onClick={send}
+            disabled={working}
+          >
+            <Icon name="send" size={13} />
+            {actions.send.isPending ? 'Sending…' : 'Resend to driver'}
+          </Button>
+          {stale && (
+            <span className="min-w-0 text-[10px] text-muted-foreground">
+              Tip: Recalculate first so your km/time are right.
+            </span>
+          )}
+        </div>
       )}
 
       <ConfirmDialog
