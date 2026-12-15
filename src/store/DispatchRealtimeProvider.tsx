@@ -5,6 +5,7 @@ import { useAuth } from '@/state/AuthProvider';
 import { subscribeToDispatch } from '@/lib/mapRealtime';
 import { MAP_DRIVERS_KEY, MAP_PINS_KEY } from '@/features/map/hooks/useMapData';
 import { CONSIGNMENT_QUOTES_KEY, CONSIGNMENTS_KEY } from '@/store/TasksProvider';
+import { opsLogKey } from '@/features/opsLog/useOpsLog';
 
 /**
  * Keeps the dispatch map AND the Consignments screen current: a status a driver
@@ -63,14 +64,18 @@ export function DispatchRealtimeProvider({ children }: { children: ReactNode }) 
       const staleQuotes = (key: readonly unknown[]) => {
         void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
       };
+      // A note insert or close-out fires the same {id, op} as any order change
+      // (the trigger on consignment_notes), so the Ops Log follows it here.
       if (all) {
         void qc.invalidateQueries({ queryKey: ['consignment'] });
         void qc.invalidateQueries({ queryKey: ['pod'] });
+        void qc.invalidateQueries({ queryKey: ['consignment-notes'] });
         staleQuotes(CONSIGNMENT_QUOTES_KEY);
       } else {
         for (const id of changed.current) {
           void qc.invalidateQueries({ queryKey: ['consignment', id] });
           void qc.invalidateQueries({ queryKey: ['pod', id] });
+          void qc.invalidateQueries({ queryKey: opsLogKey(id) });
           staleQuotes([...CONSIGNMENT_QUOTES_KEY, id]);
         }
       }

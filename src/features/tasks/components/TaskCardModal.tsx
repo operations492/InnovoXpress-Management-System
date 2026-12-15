@@ -35,6 +35,15 @@ import {
 } from '@/features/quotes/quoteDraft';
 import { OrderQuoteTab } from '@/features/quotes/components/OrderQuoteTab';
 import { QuoteNote } from '@/features/quotes/components/QuoteEditor';
+import { useAlerts } from '@/store/alertsContext';
+import { useOpsLog } from '@/features/opsLog/useOpsLog';
+import type { ViewTaskTab } from './ViewTaskModal';
+
+/**
+ * AlertsProvider hosts the order view and its openOrder also takes the tab to
+ * open on; alertsContext still declares only the id, so it is widened here.
+ */
+type OpenOrderOn = (consignmentId: string, opts?: { tab?: ViewTaskTab }) => void;
 
 interface TaskCardModalProps {
   open: boolean;
@@ -62,6 +71,16 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
   const form = useForm<TaskFormValues>({ resolver: zodResolver(taskFormSchema), defaultValues: { ...EMPTY_TASK_FORM, ...defaultWindows() } });
   const items = useItemsEditor(task?.items ?? []);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  /*
+   * Ops Log. The order view that shows it is hosted by AlertsProvider (ops users
+   * only); with no host there is nowhere to open it, so the item and its count
+   * are left out and nothing is fetched. Works the same while the form is read-only.
+   */
+  const alerts = useAlerts();
+  const openOrderOn = alerts?.openOrder as OpenOrderOn | undefined;
+  const opsLog = useOpsLog(open && openOrderOn ? task?.id : null);
+  const opsLogTotal = opsLog.data?.summary.total ?? 0;
 
   /*
    * Quote state. Every hook sits above the `if (!task) return null` below
@@ -284,6 +303,11 @@ export function TaskCardModal({ open, task, onClose, onSave, onChangeStatus }: T
                   </button>
                 )}
                 <div className="my-1 border-t" />
+                {openOrderOn && (
+                  <button className="ix-reset-btn ix-menu-item" onClick={() => { setMoreOpen(false); openOrderOn(task.id, { tab: 'opsLog' }); }}>
+                    <Icon name="message" size={15} /> Ops Log{opsLogTotal > 0 ? ` (${opsLogTotal})` : ''}
+                  </button>
+                )}
                 <button className="ix-reset-btn ix-menu-item" onClick={() => { setMoreOpen(false); onChangeStatus(task.id); }}>
                   <Icon name="refresh" size={15} /> Change Status
                 </button>

@@ -312,7 +312,9 @@ export function TaskForm({
             }
           />
           {/*
-            Operator notes, saved as `generalNote` — the owner's decision is that
+            Booking note (was "Operator notes"), saved as `generalNote` — the
+            note taken when the order was booked; running notes after that go in
+            the Ops Log (order view). The owner's decision is that
             this is for the operations team, and the new driver app will not
             render it.
 
@@ -322,7 +324,7 @@ export function TaskForm({
             and the POD report PDF prints it as "Consignment Note" for the
             customer (documents.render.ts).
           */}
-          <Field label="Operator notes">
+          <Field label="Booking note (internal)">
             <Textarea placeholder="Internal notes for the operations team" {...text('description')} />
           </Field>
           </div>

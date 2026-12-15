@@ -137,8 +137,28 @@ export interface Task {
   additionalServices?: string[];
   history: HistoryEvent[];
 
+  /**
+   * Ops Log digest for the grid (internal notes, operators only). Present on
+   * list rows only — the detail endpoint is driver-readable and never carries
+   * notes. Retracted notes are not counted.
+   */
+  opsLog?: TaskOpsLog;
+
   // UI flags.
   isNew: boolean;
+}
+
+/** The per-row Ops Log summary carried by GET /api/consignments. */
+export interface TaskOpsLog {
+  /** Notes on the order, retracted ones excluded. */
+  count: number;
+  /** Notes flagged "needs action" that nobody has marked done yet. */
+  openActions: number;
+  /** The standing customer cancellation, if one is on file. */
+  cancellation: { at: string; byName: string } | null;
+  /** ISO moment of the newest note, null when there are none. */
+  lastAt: string | null;
+  lastByName: string | null;
 }
 
 export interface Driver {

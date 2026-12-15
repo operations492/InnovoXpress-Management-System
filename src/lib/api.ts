@@ -866,6 +866,87 @@ function queryOf(params: object): string {
   return s ? `?${s}` : '';
 }
 
+/* --- ops log -------------------------------------------------------------
+ * Internal, signed, append-only notes per consignment. Operator+ only: a driver
+ * gets 403 on every notes route, and the driver-readable order detail never
+ * carries them. A note never changes an order's status; a standing
+ * CANCELLATION only makes the server refuse assignment (409
+ * CANCELLATION_ON_FILE) until it is withdrawn ("Reinstate").
+ */
+
+export type OpsNoteKind = 'NOTE' | 'CUSTOMER' | 'EXCEPTION' | 'CANCELLATION';
+export type OpsContactChannel = 'PHONE' | 'EMAIL' | 'PORTAL' | 'IN_PERSON' | 'OTHER';
+/** `all` is the default; the console fetches `all` and filters client-side. */
+export type OpsNotesFilter = 'all' | 'open' | 'cancellation' | 'exception';
+
+export interface OpsNoteDto {
+  id: string;
+  kind: OpsNoteKind;
+  body: string;
+  /** Who the customer contact was. Always both set on a CANCELLATION. */
+  contact: { name: string | null; channel: OpsContactChannel | null } | null;
+  /** The order's status when the note was written (a ConsignmentStatus). */
+  statusAtWrite: string;
+  driverAtWrite: { id: string; name: string } | null;
+  needsAction: boolean;
+  author: { id: string; name: string; role: 'operator' | 'admin' };
+  /** ISO. */
+  createdAt: string;
+  resolved: { at: string; byName: string; resolution: string } | null;
+  withdrawn: { at: string; byName: string; reason: string } | null;
+  retracted: { at: string; byName: string; reason: string } | null;
+  /** What the caller may do to this entry right now — the server decides. */
+  can: { resolve: boolean; withdraw: boolean; retract: boolean };
+}
+
+/** The cancellation that currently stands (not withdrawn, not retracted). */
+export interface OpsCancellationDto {
+  id: string;
+  /** ISO. */
+  at: string;
+  byName: string;
+  statusAtWrite: string;
+  contactName: string;
+  contactChannel: OpsContactChannel;
+  body: string;
+}
+
+/** Computed over every note, whatever the filter; retracted notes never count. */
+export interface OpsLogSummaryDto {
+  total: number;
+  openActions: number;
+  cancellation: OpsCancellationDto | null;
+}
+
+export interface OpsNotesResponseDto {
+  /** Newest first, at most 300, filtered. */
+  data: OpsNoteDto[];
+  summary: OpsLogSummaryDto;
+  /** The order's booking note (`generalNote`), read-only here. */
+  bookingNote: string | null;
+}
+
+/** The digest every GET /api/consignments row carries. Retracted notes excluded. */
+export interface OpsLogRowSummaryDto {
+  count: number;
+  openActions: number;
+  cancellation: { at: string; byName: string } | null;
+  lastAt: string | null;
+  lastByName: string | null;
+}
+
+export interface CreateOpsNoteInput {
+  /** Defaults to NOTE on the server. */
+  kind?: OpsNoteKind;
+  /** 1..2000 characters after trimming. */
+  body: string;
+  /** 1..120 characters; required (with the channel) for a CANCELLATION. */
+  contactName?: string;
+  contactChannel?: OpsContactChannel;
+  /** Forced on by the server for EXCEPTION, and for CANCELLATION with a driver attached. */
+  needsAction?: boolean;
+}
+
 /* -------------------------------------------------------------------- endpoints */
 
 export const api = {
@@ -1493,6 +1574,44 @@ export const api = {
   /** The job's price history: quotes saved for it and every switch. */
   invoiceLinePriceLog: async (id: string, lineId: string) =>
     (await get<{ rows: PriceLogDto[] }>(`/api/invoices/${id}/lines/${lineId}/price-log`)).rows,
+
+  /* ------------------------------------------------------------- ops log */
+  // Operator+ only; a driver gets 403. No edit or delete: entries are closed
+  // out (resolve / withdraw / retract), each with a reason, never rewritten.
+
+  /** The order's notes, newest first, with a summary over all of them. 404 for an unknown order. */
+  listOpsNotes: (id: string, filter?: OpsNotesFilter) =>
+    get<OpsNotesResponseDto>(
+      `/api/consignments/${encodeURIComponent(id)}/notes${queryOf({ filter })}`,
+    ),
+  /** 409 CANCELLATION_ON_FILE when a cancellation already stands; 409 ORDER_DELIVERED for one on a delivered order. */
+  addOpsNote: async (id: string, input: CreateOpsNoteInput) =>
+    (await post<{ data: OpsNoteDto }>(`/api/consignments/${encodeURIComponent(id)}/notes`, input))
+      .data,
+  /** Mark an open action done. 409 if it is not open (the message names who closed it). */
+  resolveOpsNote: async (id: string, noteId: string, resolution: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/resolve`,
+        { resolution },
+      )
+    ).data,
+  /** "Reinstate": withdraw a standing cancellation. 409 if it no longer stands. */
+  withdrawOpsNote: async (id: string, noteId: string, reason: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/withdraw`,
+        { reason },
+      )
+    ).data,
+  /** Admin any time; the author within 15 minutes (else 403). 409 if already retracted. */
+  retractOpsNote: async (id: string, noteId: string, reason: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/retract`,
+        { reason },
+      )
+    ).data,
 };
 
 

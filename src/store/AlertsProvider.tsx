@@ -25,7 +25,8 @@ import { useTasksStore } from '@/store/TasksProvider';
 import { useChatStore } from '@/store/ChatProvider';
 import { useChatActions } from '@/features/chat/hooks/useChatActions';
 import { useTask } from '@/features/tasks/hooks/useTasks';
-import { ViewTaskModal } from '@/features/tasks/components/ViewTaskModal';
+import { useTaskActions } from '@/features/tasks/hooks/useTaskActions';
+import { ViewTaskModal, type ViewTaskTab } from '@/features/tasks/components/ViewTaskModal';
 import { DriverLocationModal } from '@/features/tasks/components/DriverLocationModal';
 import { DriverAssignPopover } from '@/features/tasks/components/DriverAssignPopover';
 import { AlertToasts } from '@/components/alerts/AlertToasts';
@@ -53,6 +54,11 @@ export const MAX_POPS = 3;
 const WARNING_POP_MS = 8_000;
 const POLL_MS = 60_000;
 
+/** How the hosted order view opens: on a given tab, else its usual first one. */
+export interface OpenOrderOptions {
+  tab?: ViewTaskTab;
+}
+
 export function AlertsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const isOps = user.role === 'operator' || user.role === 'admin';
@@ -66,6 +72,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   const location = useLocation();
   const { flash } = useToast();
   const tasksStore = useTasksStore();
+  const taskActions = useTaskActions();
   const { openDirect } = useChatActions();
   const { setActiveConversationId } = useChatStore();
 
@@ -183,6 +190,11 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
 
   const [centreOpen, setCentreOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<ViewTaskTab | undefined>(undefined);
+  const closeView = useCallback(() => {
+    setViewId(null);
+    setViewTab(undefined);
+  }, []);
   const [trackId, setTrackId] = useState<string | null>(null);
   const [assignId, setAssignId] = useState<string | null>(null);
 
@@ -204,10 +216,13 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
     (driverId: string) => {
       if (!assignId) return;
       checkAfterAssign.current = 'waiting';
-      tasksStore.assign([assignId], driverId);
+      // Through useTaskActions, not the bare store: a refusal must reach the
+      // operator — CANCELLATION_ON_FILE opens the reinstate dialog, anything
+      // else (an off-shift driver, say) shows a toast — not vanish silently.
+      taskActions.assign([assignId], driverId);
       setAssignId(null);
     },
-    [assignId, tasksStore],
+    [assignId, taskActions],
   );
 
   const openChat = useCallback(
@@ -244,8 +259,11 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       claim: (a) => run(a.id, () => api.claimAlert(a.id)),
       snooze: (a, minutes) => run(a.id, () => api.snoozeAlert(a.id, minutes)),
       dismiss: (a, reason) => run(a.id, () => api.dismissAlert(a.id, reason)),
-      openOrder: (id) => {
+      // The optional second argument picks the tab (the task card's "Ops Log").
+      // Every existing caller passes only the id and gets the usual first tab.
+      openOrder: (id: string, opts?: OpenOrderOptions) => {
         setCentreOpen(false);
+        setViewTab(opts?.tab);
         setViewId(id);
       },
       openLiveLocation: (id) => {
@@ -267,11 +285,14 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       <AlertToasts />
       {viewId && (
         <HostedView
+          // A different tab asked for while it is open starts the view afresh on it.
+          key={viewTab ?? 'default'}
           id={viewId}
-          onClose={() => setViewId(null)}
+          tab={viewTab}
+          onClose={closeView}
           onTrack={(id) => setTrackId(id)}
           onEdit={(id) => {
-            setViewId(null);
+            closeView();
             // The edit card lives on the Consignments page; it opens it from this state.
             // Already on that page: keep its tab and filters (they live in the search string).
             navigate(
@@ -298,12 +319,22 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
 
 function HostedView(props: {
   id: string;
+  tab?: ViewTaskTab;
   onClose: () => void;
   onTrack: (id: string) => void;
   onEdit: (id: string) => void;
 }) {
   const task = useTask(props.id);
-  return <ViewTaskModal open task={task} onClose={props.onClose} onTrack={props.onTrack} onEdit={props.onEdit} />;
+  return (
+    <ViewTaskModal
+      open
+      task={task}
+      initialTab={props.tab}
+      onClose={props.onClose}
+      onTrack={props.onTrack}
+      onEdit={props.onEdit}
+    />
+  );
 }
 
 function HostedTrack({ id, onClose }: { id: string; onClose: () => void }) {

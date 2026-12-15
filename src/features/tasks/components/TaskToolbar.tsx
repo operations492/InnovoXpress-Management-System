@@ -1,6 +1,17 @@
-import { Badge, Button, Icon, IconButton, Input } from '@/ui';
+import { Badge, Button, Icon, IconButton, Input, Select } from '@/ui';
 import type { IconName } from '@/ui';
 import type { RowTotals } from '@/domain/derive';
+
+/** The Ops Log filter over the loaded rows: any row, rows with an open action, rows a customer cancelled. */
+export type OpsFilter = 'any' | 'open' | 'cancelled';
+
+const OPS_FILTER_OPTIONS: { value: OpsFilter; label: string }[] = [
+  { value: 'any', label: 'Ops: Any' },
+  { value: 'open', label: 'Ops: Open actions' },
+  { value: 'cancelled', label: 'Ops: Cancelled' },
+];
+
+const isOpsFilter = (v: string): v is OpsFilter => v === 'any' || v === 'open' || v === 'cancelled';
 
 export interface ToolbarActions {
   onNewTask: () => void;
@@ -17,6 +28,8 @@ interface TaskToolbarProps {
   tableQ: string;
   onTableQ: (q: string) => void;
   actions: ToolbarActions;
+  opsFilter: OpsFilter;
+  onOpsFilterChange: (f: OpsFilter) => void;
 }
 
 function GroupIcon({ name, title, onClick }: { name: IconName; title: string; onClick: () => void }) {
@@ -27,7 +40,15 @@ function GroupIcon({ name, title, onClick }: { name: IconName; title: string; on
   );
 }
 
-export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }: TaskToolbarProps) {
+export function TaskToolbar({
+  selectedCount,
+  totals,
+  tableQ,
+  onTableQ,
+  actions,
+  opsFilter,
+  onOpsFilterChange,
+}: TaskToolbarProps) {
   if (selectedCount > 0) {
     return (
       <div className="flex items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
@@ -67,6 +88,19 @@ export function TaskToolbar({ selectedCount, totals, tableQ, onTableQ, actions }
 
       <div className="flex items-center gap-4 text-sm">
         <span className="font-semibold text-foreground">{totals.count} Tasks</span>
+      </div>
+
+      <div className="w-[160px]">
+        <Select
+          aria-label="Ops Log filter"
+          title="Filter by Ops Log"
+          value={opsFilter}
+          options={OPS_FILTER_OPTIONS}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (isOpsFilter(v)) onOpsFilterChange(v);
+          }}
+        />
       </div>
 
       <div className="w-full sm:w-[220px]">

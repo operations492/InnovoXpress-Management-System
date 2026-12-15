@@ -13,6 +13,7 @@ import { useToast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
 import type { BulkUnassignResultDto } from '@/lib/api';
 import { MappingError } from '@/domain/mappers';
+import { CANCELLATION_ON_FILE, useReinstateAssign } from '@/features/opsLog/ReinstateAssignProvider';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { Task, TaskItem } from '@/domain/types';
@@ -40,19 +41,28 @@ export function useTaskActions() {
   const store = useTasksStore();
   const { flash } = useToast();
   const qc = useQueryClient();
+  const { prompt: promptReinstate } = useReinstateAssign();
 
   return useMemo(
     () => ({
       assign: (ids: string[], driverId: string) => {
-        // A partial bulk assign's message is already the summary; anything else
-        // is a refusal of the whole request.
-        store.assign(ids, driverId, (e) =>
+        store.assign(ids, driverId, (e) => {
+          // One order refused because the customer cancelled it: offer to
+          // reinstate and retry in place of a dead-end toast. Bulk refusals
+          // keep the summary — each failed[] row already names its reason.
+          const [only] = ids;
+          if (ids.length === 1 && only && e instanceof ApiError && e.code === CANCELLATION_ON_FILE) {
+            promptReinstate({ consignmentId: only, driverId, message: e.message });
+            return;
+          }
+          // A partial bulk assign's message is already the summary; anything else
+          // is a refusal of the whole request.
           flash(
             e instanceof Error && e.name === PARTIAL_ASSIGN_ERROR
               ? e.message
               : `Could not assign: ${reason(e)}`,
-          ),
-        );
+          );
+        });
       },
       unassign: (id: string) => store.unassign(id),
       /** Resolves with the per-order result for the caller to summarise; rejects if the request fails. */
@@ -90,6 +100,6 @@ export function useTaskActions() {
         return true;
       },
     }),
-    [store, flash, qc],
+    [store, flash, qc, promptReinstate],
   );
 }
