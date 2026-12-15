@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Icon } from '@/ui';
+import { Button, ConfirmDialog, Icon, StatusChip } from '@/ui';
 import { cn } from '@/lib/utils';
+import { formatInZone } from '@/domain/businessTime';
+import type { TaskStatus } from '@/domain/status';
 import type { RouteDto, RouteOptimiseDto, RouteStopDto } from '@/lib/api';
+import { useRouteActions } from '../hooks/usePlannedRoute';
+import { routeStopState } from '../pins/pinIcon';
 
 /**
  * A driver's planned run, in the DRIVERS tab.
@@ -15,6 +19,9 @@ import type { RouteDto, RouteOptimiseDto, RouteStopDto } from '@/lib/api';
  * the cursor, then sent. The server's response replaces it — including a recomputed
  * distance and time, which is the honest cost of the order the operator chose even
  * when that is worse than the optimiser's.
+ *
+ * A route starts as a DRAFT the driver cannot see. "Send to driver" publishes it;
+ * every change after that reaches the phone on its own, and the header says so.
  */
 
 interface RoutePanelProps {
@@ -33,6 +40,7 @@ interface RoutePanelProps {
 
 const ISSUE_LABEL: Record<RouteStopDto['issues'][number], string> = {
   delivered: 'Delivered',
+  'out-of-order': 'Done out of order',
   reassigned: 'Moved to another driver',
   unassigned: 'No longer assigned',
   'address-moved': 'Address changed since planning',
@@ -54,7 +62,23 @@ export function RoutePanel({
   const [order, setOrder] = useState<RouteStopDto[]>(route.stops);
   const [dragId, setDragId] = useState<string | null>(null);
 
+  const actions = useRouteActions();
+  /** Send / remove failures. Shown in the same place as the parent's route errors. */
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  /** Kept after closing so the dialog's text does not blank during its exit animation. */
+  const [removeTarget, setRemoveTarget] = useState<RouteStopDto | null>(null);
+  const [removeOpen, setRemoveOpen] = useState(false);
+
   useEffect(() => setOrder(route.stops), [route.stops]);
+  useEffect(() => setActionError(null), [route.id]);
+  // A newer error from the parent replaces a stale one of ours.
+  useEffect(() => {
+    if (error) setActionError(null);
+  }, [error]);
+
+  const working = busy || actions.send.isPending || actions.removeStop.isPending;
+  const shownError = actionError ?? error;
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= order.length || from === to) return;
@@ -65,6 +89,30 @@ export function RoutePanel({
     onReorder(next.map((s) => s.consignmentId));
   };
 
+  const send = () => {
+    setActionError(null);
+    actions.send.mutate(route.id, {
+      onError: (err) => setActionError((err as Error).message),
+    });
+  };
+
+  const askRemove = (stop: RouteStopDto) => {
+    setRemoveTarget(stop);
+    setRemoveOpen(true);
+  };
+
+  const confirmRemove = () => {
+    if (!removeTarget) return;
+    setActionError(null);
+    actions.removeStop.mutate(
+      { routeId: route.id, consignmentId: removeTarget.consignmentId, version: route.version },
+      {
+        onError: (err) => setActionError((err as Error).message),
+        onSettled: () => setRemoveOpen(false),
+      },
+    );
+  };
+
   const totals = useMemo(
     () => ({
       km: route.distanceM === null ? null : route.distanceM / 1000,
@@ -72,6 +120,10 @@ export function RoutePanel({
     }),
     [route.distanceM, route.durationS],
   );
+
+  const progress = route.progress ?? null;
+  const progressPct =
+    progress && progress.total > 0 ? Math.min(100, (progress.delivered / progress.total) * 100) : 0;
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
@@ -85,10 +137,28 @@ export function RoutePanel({
             {totals.mins === null ? '' : ` · ${formatMins(totals.mins)}`}
             {route.sequenceSource === 'MANUAL' && ' · your order'}
           </span>
+          <span data-testid="route-sent-state" className="text-[11px]">
+            {route.sent ? (
+              <span className="text-foreground">
+                Sent{' '}
+                {formatInZone(route.sent.at, {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">DRAFT — not sent</span>
+            )}
+            {route.sent && route.changedSinceSent && (
+              <span className="text-warning"> · updated after sending</span>
+            )}
+          </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="utility" size="sm" className="max-md:min-h-9" onClick={onOptimise} disabled={busy}>
+          <Button variant="utility" size="sm" className="max-md:min-h-9" onClick={onOptimise} disabled={working}>
             <Icon name="refresh" size={13} />
             Re-optimise
           </Button>
@@ -96,14 +166,35 @@ export function RoutePanel({
             variant="ghost"
             size="sm"
             className="max-md:min-h-9 max-md:min-w-9"
-            onClick={onClear}
-            disabled={busy}
+            onClick={() => setConfirmClear(true)}
+            disabled={working}
             title="Clear route"
           >
             <Icon name="trash" size={13} />
           </Button>
         </div>
       </div>
+
+      {progress && (
+        <div className="flex flex-col gap-1 px-1">
+          <div
+            role="progressbar"
+            aria-label="Stops delivered"
+            aria-valuemin={0}
+            aria-valuemax={progress.total}
+            aria-valuenow={progress.delivered}
+            className="h-1.5 overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full rounded-full bg-success transition-[width]"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <span className="text-[10px] tabular-nums text-muted-foreground">
+            {progress.delivered} of {progress.total} delivered
+          </span>
+        </div>
+      )}
 
       {route.geometryError && (
         <p className="rounded-md bg-warning/5 px-2.5 py-2 text-[11px] text-warning">
@@ -119,8 +210,8 @@ export function RoutePanel({
         </p>
       )}
 
-      {error && (
-        <p className="rounded-md bg-danger/5 px-2.5 py-2 text-[11px] text-danger">{error}</p>
+      {shownError && (
+        <p className="rounded-md bg-danger/5 px-2.5 py-2 text-[11px] text-danger">{shownError}</p>
       )}
 
       {proposal && (
@@ -143,7 +234,7 @@ export function RoutePanel({
                 .
               </p>
               <div className="mt-2 flex flex-wrap gap-2 max-md:[&>button]:min-h-9">
-                <Button variant="primary" size="sm" onClick={onApplyProposal} disabled={busy}>
+                <Button variant="primary" size="sm" onClick={onApplyProposal} disabled={working}>
                   Apply
                 </Button>
                 <Button variant="ghost" size="sm" onClick={onDismissProposal}>
@@ -166,72 +257,172 @@ export function RoutePanel({
       )}
 
       <ol className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
-        {order.map((stop, i) => (
-          <li
-            key={stop.consignmentId}
-            draggable={!busy}
-            onDragStart={() => setDragId(stop.consignmentId)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (!dragId) return;
-              const from = order.findIndex((s) => s.consignmentId === dragId);
-              setDragId(null);
-              move(from, i);
-            }}
-            onDragEnd={() => setDragId(null)}
-            className={cn(
-              'group flex min-w-0 items-center gap-2 rounded-md border-l-[3px] bg-card px-2 py-1.5',
-              stop.issues.length > 0 ? 'border-l-[var(--status-warning)]' : 'border-l-primary',
-              dragId === stop.consignmentId && 'opacity-50',
-            )}
-          >
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold text-white tabular-nums">
-              {i + 1}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => onOpenTask(stop.consignmentId)}
-              className="ix-reset-btn flex min-w-0 flex-1 flex-col text-left"
+        {order.map((stop, i) => {
+          const look = routeStopState(stop, route.nextSeq);
+          // 'delivered' is progress, shown by the tick. A done stop carries no
+          // amber except the one note that is about it being done.
+          const notes = stop.issues.filter(
+            (issue) => issue !== 'delivered' && (!look.done || issue === 'out-of-order'),
+          );
+          return (
+            <li
+              key={stop.consignmentId}
+              draggable={!working}
+              onDragStart={() => setDragId(stop.consignmentId)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (!dragId) return;
+                const from = order.findIndex((s) => s.consignmentId === dragId);
+                setDragId(null);
+                move(from, i);
+              }}
+              onDragEnd={() => setDragId(null)}
+              className={cn(
+                'group flex min-w-0 items-center gap-2 rounded-md border-l-[3px] bg-card px-2 py-1.5',
+                look.done
+                  ? 'border-l-border'
+                  : look.flagged
+                    ? 'border-l-[var(--status-warning)]'
+                    : 'border-l-primary',
+                look.next && 'border-l-[5px] bg-primary/5',
+                dragId === stop.consignmentId && 'opacity-50',
+              )}
             >
-              <span className="ix-clip text-[12px] text-foreground">{stop.receiverLine1}</span>
-              <span className="ix-clip text-[10px] text-muted-foreground">
-                {stop.orderNo}
-                {stop.receiverCity ? ` · ${stop.receiverCity}` : ''}
-              </span>
-              {stop.issues.map((issue) => (
-                <span key={issue} className="ix-clip text-[10px] text-warning">
-                  {ISSUE_LABEL[issue]}
+              {look.done ? (
+                <span
+                  className="grid size-5 shrink-0 place-items-center rounded-full bg-success text-white"
+                  aria-label="Delivered"
+                  title="Delivered"
+                >
+                  <Icon name="check" size={11} />
                 </span>
-              ))}
-            </button>
+              ) : (
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold text-white tabular-nums">
+                  {i + 1}
+                </span>
+              )}
 
-            {/* Keyboard and touch path. Drag alone would make this unusable with a
-                keyboard and awkward on a long, scrolling list. */}
-            <span className="flex shrink-0 flex-col opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:flex-row max-md:gap-1 max-md:opacity-100">
               <button
                 type="button"
-                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
-                aria-label={`Move ${stop.orderNo} up`}
-                disabled={i === 0 || busy}
-                onClick={() => move(i, i - 1)}
+                onClick={() => onOpenTask(stop.consignmentId)}
+                className="ix-reset-btn flex min-w-0 flex-1 flex-col text-left"
               >
-                ▲
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {look.next && (
+                    <span className="shrink-0 rounded bg-primary px-1 text-[9px] font-bold uppercase leading-[14px] tracking-wide text-white">
+                      Next
+                    </span>
+                  )}
+                  <span
+                    className={cn(
+                      'ix-clip min-w-0 text-[12px]',
+                      look.done ? 'text-muted-foreground' : 'text-foreground',
+                    )}
+                  >
+                    <b className="font-semibold">{stop.receiverName}</b>
+                    {stop.receiverLine1 ? ` · ${stop.receiverLine1}` : ''}
+                  </span>
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="ix-clip min-w-0 text-[10px] text-muted-foreground">
+                    {stop.orderNo}
+                    {stop.receiverCity ? ` · ${stop.receiverCity}` : ''}
+                  </span>
+                  <StatusChip
+                    status={stop.status as TaskStatus}
+                    style={{ height: 16, gap: 4, paddingInline: 6, fontSize: 9.5, flexShrink: 0 }}
+                  />
+                </span>
+                {notes.map((issue) => (
+                  <span key={issue} className="ix-clip text-[10px] text-warning">
+                    {ISSUE_LABEL[issue]}
+                  </span>
+                ))}
               </button>
-              <button
-                type="button"
-                className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
-                aria-label={`Move ${stop.orderNo} down`}
-                disabled={i === order.length - 1 || busy}
-                onClick={() => move(i, i + 1)}
-              >
-                ▼
-              </button>
-            </span>
-          </li>
-        ))}
+
+              {!look.done && route.stops.length > 1 && (
+                <span className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
+                  <button
+                    type="button"
+                    title="Remove from route"
+                    aria-label={`Remove ${stop.orderNo} from route`}
+                    className="ix-reset-btn grid place-items-center rounded px-1 text-muted-foreground hover:text-danger disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
+                    disabled={working}
+                    onClick={() => askRemove(stop)}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </span>
+              )}
+
+              {/* Keyboard and touch path. Drag alone would make this unusable with a
+                  keyboard and awkward on a long, scrolling list. */}
+              <span className="flex shrink-0 flex-col opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:flex-row max-md:gap-1 max-md:opacity-100">
+                <button
+                  type="button"
+                  className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
+                  aria-label={`Move ${stop.orderNo} up`}
+                  disabled={i === 0 || working}
+                  onClick={() => move(i, i - 1)}
+                >
+                  ▲
+                </button>
+                <button
+                  type="button"
+                  className="ix-reset-btn px-1 text-muted-foreground hover:text-foreground disabled:opacity-30 max-md:min-h-9 max-md:min-w-9"
+                  aria-label={`Move ${stop.orderNo} down`}
+                  disabled={i === order.length - 1 || working}
+                  onClick={() => move(i, i + 1)}
+                >
+                  ▼
+                </button>
+              </span>
+            </li>
+          );
+        })}
       </ol>
+
+      {!route.sent && (
+        // Until this is pressed the route is a draft the driver cannot see. After it,
+        // every change reaches the phone on its own — there is no second "send".
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full shrink-0 max-md:min-h-9"
+          onClick={send}
+          disabled={working}
+        >
+          <Icon name="send" size={13} />
+          {actions.send.isPending ? 'Sending…' : 'Send to driver'}
+        </Button>
+      )}
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Clear route"
+        body={
+          route.sent
+            ? 'Clear this route? The driver will be told it was cancelled.'
+            : 'Clear this route?'
+        }
+        confirmLabel="Clear route"
+        onConfirm={() => {
+          setConfirmClear(false);
+          onClear();
+        }}
+        onCancel={() => setConfirmClear(false)}
+      />
+
+      <ConfirmDialog
+        open={removeOpen}
+        title="Remove stop"
+        body={`Remove ${removeTarget?.orderNo ?? 'this order'} from this route? The order stays assigned to the driver.`}
+        confirmLabel="Remove"
+        busy={actions.removeStop.isPending}
+        onConfirm={confirmRemove}
+        onCancel={() => setRemoveOpen(false)}
+      />
     </div>
   );
 }

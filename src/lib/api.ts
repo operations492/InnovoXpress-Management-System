@@ -779,7 +779,7 @@ export interface RouteStopDto {
   lat: number;
   lng: number;
   /** Empty when the stop still matches the plan. */
-  issues: Array<'delivered' | 'reassigned' | 'unassigned' | 'address-moved'>;
+  issues: Array<'delivered' | 'reassigned' | 'unassigned' | 'address-moved' | 'out-of-order'>;
 }
 
 export interface RouteDto {
@@ -802,6 +802,14 @@ export interface RouteDto {
   /** Any stop changed underneath the plan. A flag for a human, never an action. */
   needsReview: boolean;
   trafficAware: boolean;
+  /** Optional so an older backend still type-checks. */
+  progress?: { delivered: number; total: number };
+  /** `seq` of the next stop still to be visited; null when none is left. */
+  nextSeq?: number | null;
+  /** When (and at which version) the plan was last sent to the driver. */
+  sent?: { at: string; version: number } | null;
+  /** The plan was edited after it was last sent. */
+  changedSinceSent?: boolean;
 }
 
 /** What the optimiser WOULD do. Applying it is a separate reorder. */
@@ -1210,6 +1218,16 @@ export const api = {
     post<RouteOptimiseDto>(`/api/routes/${routeId}/optimise`, {}),
 
   clearRoute: (driverId: string) => del<{ cleared: boolean }>(`/api/routes/driver/${driverId}`),
+
+  /** Send the plan to the driver. Same shape as `routeForDriver`. */
+  sendRoute: (routeId: string) =>
+    post<{ route: RouteDto | null }>(`/api/routes/${encodeURIComponent(routeId)}/send`, {}),
+
+  /** Drop one stop from the plan. Same shape as `reorderRoute`; a stale version is a 409. */
+  removeRouteStop: (routeId: string, consignmentId: string, version: number) =>
+    del<RouteDto>(
+      `/api/routes/${encodeURIComponent(routeId)}/stops/${encodeURIComponent(consignmentId)}?version=${version}`,
+    ),
 
   /** Who am I — role and active flag come from our database, not the token. */
   /** `timeZone` is the business's IANA zone (BUSINESS_TIME_ZONE on the server). */

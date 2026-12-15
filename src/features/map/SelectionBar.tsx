@@ -9,7 +9,7 @@ import { Button, Icon } from '@/ui';
  */
 interface SelectionBarProps {
   count: number;
-  /** How many of the selection are unassigned — the only ones a route can plan. */
+  /** How many of the selection have a delivery pin — the only ones a route can plan. */
   routable: number;
   onAssign: () => void;
   onCreateRoute: () => void;
@@ -50,7 +50,7 @@ export function SelectionBar({
         disabled={busy || routable < 2}
       >
         <Icon name="navigation" size={14} />
-        Create route
+        Assign &amp; route
       </Button>
 
       <Button variant="ghost" size="sm" className="max-sm:h-9" onClick={onClear} disabled={busy}>

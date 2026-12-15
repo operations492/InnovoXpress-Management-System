@@ -1,7 +1,7 @@
 import { Marker, Polyline, Tooltip } from 'react-leaflet';
 import type { RouteDto } from '@/lib/api';
 import { placeIcon } from '@/components/map/markers';
-import { seqIcon } from './pins/pinIcon';
+import { routeStopState, seqIcon } from './pins/pinIcon';
 
 /**
  * A planned route drawn over the map: the line, the depot, and numbered stops.
@@ -62,25 +62,31 @@ export function RouteLayer({ route, activeConsignmentId, onSelectStop }: RouteLa
         </Marker>
       )}
 
-      {route.stops.map((stop) => (
-        <Marker
-          key={stop.consignmentId}
-          position={[stop.lat, stop.lng]}
-          icon={seqIcon(
-            stop.seq,
-            activeConsignmentId === stop.consignmentId,
-            stop.issues.length > 0,
-          )}
-          zIndexOffset={activeConsignmentId === stop.consignmentId ? 500 : 100}
-          eventHandlers={{ click: () => onSelectStop(stop.consignmentId) }}
-        >
-          <Tooltip direction="top" offset={[0, -16]}>
-            <span className="text-[11px]">
-              {stop.seq}. {stop.receiverLine1}
-            </span>
-          </Tooltip>
-        </Marker>
-      ))}
+      {route.stops.map((stop) => {
+        const active = activeConsignmentId === stop.consignmentId;
+        const look = routeStopState(stop, route.nextSeq);
+        return (
+          <Marker
+            key={stop.consignmentId}
+            position={[stop.lat, stop.lng]}
+            icon={seqIcon(
+              stop.seq,
+              active,
+              look.done ? 'done' : look.flagged ? 'flagged' : 'plan',
+              look.next,
+            )}
+            // Done stops sink under live ones; the next stop rises above its neighbours.
+            zIndexOffset={active ? 500 : look.next ? 300 : look.done ? 50 : 100}
+            eventHandlers={{ click: () => onSelectStop(stop.consignmentId) }}
+          >
+            <Tooltip direction="top" offset={[0, -16]}>
+              <span className="text-[11px]">
+                {stop.seq}. {stop.receiverLine1}
+              </span>
+            </Tooltip>
+          </Marker>
+        );
+      })}
     </>
   );
 }

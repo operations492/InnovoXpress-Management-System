@@ -18,7 +18,7 @@ const MAP_COLORS = [
 ] as const;
 import type { TaskStatus } from '@/domain/status';
 
-import type { MapPinDto } from '@/lib/api';
+import type { MapPinDto, RouteStopDto } from '@/lib/api';
 import type { ColourMode, PlotEnd } from '../state/mapView';
 
 /*
@@ -178,35 +178,74 @@ export function pinIcon(look: PinLook): L.DivIcon {
 }
 
 /**
+ * How one planned stop reads, shared by the map marker and the sidebar row so the
+ * two views cannot disagree about which stop is done, next, or needs attention.
+ *
+ * 'delivered' is progress, not a problem, and 'out-of-order' is a note on a stop
+ * that is already done — neither makes a stop amber.
+ */
+export interface RouteStopState {
+  done: boolean;
+  /** The driver's next stop. A done stop is never next. */
+  next: boolean;
+  /** Changed underneath the plan (reassigned, unassigned, address moved). */
+  flagged: boolean;
+}
+
+export function routeStopState(
+  stop: RouteStopDto,
+  nextSeq: number | null | undefined,
+): RouteStopState {
+  const done = stop.issues.includes('delivered');
+  return {
+    done,
+    next: !done && nextSeq != null && stop.seq === nextSeq,
+    flagged: !done && stop.issues.some((i) => i !== 'delivered' && i !== 'out-of-order'),
+  };
+}
+
+export type SeqTone = 'plan' | 'flagged' | 'done';
+
+/**
  * A numbered stop on a planned route.
  *
  * Cached at module level like the task icons, and for the same reason: handing
  * react-leaflet a fresh icon object makes it call `setIcon()`, which rebuilds the
  * marker's DOM element. Reordering fifty stops would otherwise rebuild fifty
- * markers on every keystroke of a drag.
+ * markers on every keystroke of a drag. The key carries EVERY visual input —
+ * seq, active, tone and next — so a poll that changes nothing hands back the same
+ * object, and the space stays bounded (stops × 2 × 3 × 2).
  */
 const seqCache = new Map<string, L.DivIcon>();
 
-export function seqIcon(seq: number, active: boolean, flagged: boolean): L.DivIcon {
-  const key = `${seq}|${active ? 1 : 0}|${flagged ? 1 : 0}`;
+export function seqIcon(seq: number, active: boolean, tone: SeqTone, next: boolean): L.DivIcon {
+  const key = `${seq}|${active ? 1 : 0}|${tone}|${next ? 1 : 0}`;
   const hit = seqCache.get(key);
   if (hit) return hit;
 
-  const size = active ? 32 : 26;
+  const done = tone === 'done';
+  const size = active ? 32 : next ? 30 : done ? 22 : 26;
   // Amber for a stop that changed under the plan — the same signal the sidebar row
-  // uses, so the two views cannot disagree about which stop needs attention.
-  const bg = flagged ? 'var(--status-warning)' : '#4B3FCF';
-  const ring = active
-    ? 'box-shadow:0 0 0 3px rgba(75,63,207,.35),0 3px 10px rgba(26,26,46,.4);'
-    : 'box-shadow:0 2px 6px rgba(26,26,46,.35);';
+  // uses. Grey with a tick for a stop already delivered: still on the map, so the
+  // run reads as a whole, but visibly behind the driver.
+  const bg = done ? 'var(--status-neutral)' : tone === 'flagged' ? 'var(--status-warning)' : '#4B3FCF';
+  // Next: a thick ring in the stop's own colour outside the white border.
+  const shadows = [
+    next ? `0 0 0 3px ${bg}` : null,
+    active ? `0 0 0 ${next ? 7 : 3}px rgba(75,63,207,.35)` : null,
+    active || next ? '0 3px 10px rgba(26,26,46,.4)' : '0 2px 6px rgba(26,26,46,.35)',
+  ]
+    .filter(Boolean)
+    .join(',');
+  const font = active ? 13 : next ? 12 : 11;
 
   const icon = L.divIcon({
     className: '',
     html: `<div style="
       width:${size}px;height:${size}px;border-radius:50%;background:${bg};
-      border:2.5px solid #fff;${ring}
+      border:2.5px solid #fff;box-shadow:${shadows};
       display:flex;align-items:center;justify-content:center;
-      color:#fff;font:700 ${active ? 13 : 11}px system-ui">${seq}</div>`,
+      color:#fff;font:700 ${font}px system-ui">${done ? '&#10003;' : seq}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
