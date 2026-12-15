@@ -11,8 +11,8 @@
  * 2. `items` and `history` must be arrays, never undefined — several modals
  *    call `.length` / `.map` on them without a guard.
  */
-import type { ConsignmentDto, ItemDto, TimelineDto } from '@/lib/api';
-import type { HistoryEvent, Task, TaskItem, TaskPriority, TaskType } from './types';
+import type { ConsignmentDto, ItemDto, OpsLogRowSummaryDto, TimelineDto } from '@/lib/api';
+import type { HistoryEvent, Task, TaskItem, TaskOpsLog, TaskPriority, TaskType } from './types';
 import type { TaskStatus } from './status';
 import type { TaskFormValues } from './schemas';
 import { cubicOf } from './derive';
@@ -181,6 +181,22 @@ export interface SummaryRow {
   totalQty: number;
   totalWeightLb: number;
   totalCubic: number;
+  /** Ops Log digest (internal notes). Optional so an older backend still maps. */
+  opsLog?: OpsLogRowSummaryDto | null;
+}
+
+/** The row's Ops Log digest, or undefined when the server sent none. */
+function opsLogToTask(src: OpsLogRowSummaryDto | null | undefined): TaskOpsLog | undefined {
+  if (!src) return undefined;
+  return {
+    count: src.count ?? 0,
+    openActions: src.openActions ?? 0,
+    cancellation: src.cancellation
+      ? { at: src.cancellation.at, byName: src.cancellation.byName }
+      : null,
+    lastAt: src.lastAt ?? null,
+    lastByName: src.lastByName ?? null,
+  };
 }
 
 /** Fields shared by the grid row and the full record. */
@@ -292,6 +308,7 @@ export function summaryToTask(row: SummaryRow): Task {
     items: [],
     history: [],
     qty: row.totalQty,
+    opsLog: opsLogToTask(row.opsLog),
   };
 }
 

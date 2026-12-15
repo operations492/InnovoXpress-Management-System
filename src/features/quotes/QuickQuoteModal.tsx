@@ -149,6 +149,14 @@ function estimateOf(calc: QuoteCalcDto, inputs: QuoteInputs, saved: SavedRef | n
     ['Sub total', money(calc.final.subTotal)],
     ...tax.map((l): [string, string] => [l.label, money(l.amount)]),
   ];
+  // The discount comes off the taxed total, so it prints last, just above Total.
+  const discountAmount = calc.final.discountAmount ?? 0;
+  if (discountAmount > 0) {
+    lines.push(
+      ['Total before discount', money(calc.final.totalBeforeDiscount ?? calc.final.total + discountAmount)],
+      [`Discount (${calc.final.discountPct ?? 0}%)`, money(-discountAmount)],
+    );
+  }
 
   return {
     facts,

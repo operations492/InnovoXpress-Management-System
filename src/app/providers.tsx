@@ -14,6 +14,7 @@ import { DispatchRealtimeProvider } from '@/store/DispatchRealtimeProvider';
 import { AdditionalServicesProvider } from '@/store/AdditionalServicesProvider';
 import { FreightItemsProvider } from '@/store/FreightItemsProvider';
 import { ServiceLevelsProvider } from '@/store/ServiceLevelsProvider';
+import { ReinstateAssignProvider } from '@/features/opsLog/ReinstateAssignProvider';
 
 /**
  * Compose all app-wide providers.
@@ -38,6 +39,12 @@ import { ServiceLevelsProvider } from '@/store/ServiceLevelsProvider';
  * must not exist while signed out. It too runs no queries of its own — the
  * dispatch-map queries live in the feature so they only fire on /map.
  *
+ * ReinstateAssignProvider sits ABOVE TasksProvider and AlertsProvider:
+ * useTaskActions (used by every page, and by the order view AlertsProvider
+ * hosts) opens its "Reinstate & assign" dialog when a single assign is refused
+ * because a customer cancellation stands. It needs only the query client and
+ * the toast, never the tasks store, so there is no cycle.
+ *
  * The finance stores below remain in-memory fixtures — out of scope for the
  * consignment wiring.
  */
@@ -52,6 +59,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
                 <UsersProvider>
                   <ClientsProvider>
                     <DriversProvider>
+                  <ReinstateAssignProvider>
                   <TasksProvider>
                     <AdditionalServicesProvider>
                       <FreightItemsProvider>
@@ -61,6 +69,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
                       </FreightItemsProvider>
                     </AdditionalServicesProvider>
                   </TasksProvider>
+                  </ReinstateAssignProvider>
                     </DriversProvider>
                   </ClientsProvider>
                 </UsersProvider>

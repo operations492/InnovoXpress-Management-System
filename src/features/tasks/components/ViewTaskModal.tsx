@@ -16,8 +16,16 @@ import { PriorityChip } from './taskColumns';
 import { api } from '@/lib/api';
 import { openPdfInTab } from '@/lib/print';
 import { OrderQuoteReadonly } from '@/features/quotes/components/OrderQuoteReadonly';
-import { mergeHistory } from '@/features/quotes/historyMerge';
+import { mergeHistory, opsLogHistoryEvents } from '@/features/quotes/historyMerge';
 import { alertHistoryEvents } from '@/domain/alerts';
+import { OpsLogPanel } from '@/features/opsLog/OpsLogPanel';
+import { OpsLogBanner } from '@/features/opsLog/OpsLogBanner';
+import { useOpsLog } from '@/features/opsLog/useOpsLog';
+import { useTaskActions } from '../hooks/useTaskActions';
+
+export type ViewTaskTab = 'details' | 'pod' | 'quote' | 'opsLog';
+
+const DEFAULT_TAB: ViewTaskTab = 'details';
 
 interface ViewTaskModalProps {
   open: boolean;
@@ -26,6 +34,8 @@ interface ViewTaskModalProps {
   onEdit: (id: string) => void;
   /** Opens the live map. Only offered once a driver is assigned. */
   onTrack: (id: string) => void;
+  /** The tab to land on whenever the window opens or the order changes. Defaults to Details. */
+  initialTab?: ViewTaskTab;
 }
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -37,18 +47,23 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-const TABS = [
-  { value: 'details', label: 'Details' },
-  { value: 'pod', label: 'Proof of Delivery' },
-  { value: 'quote', label: 'Quoted price' },
-];
+/** The Ops Log tab carries its live note count (retracted notes excluded), as the server totals it. */
+function tabsFor(opsTotal: number): Array<{ value: ViewTaskTab; label: string }> {
+  return [
+    { value: 'details', label: 'Details' },
+    { value: 'pod', label: 'Proof of Delivery' },
+    { value: 'quote', label: 'Quoted price' },
+    { value: 'opsLog', label: opsTotal > 0 ? `Ops Log (${opsTotal})` : 'Ops Log' },
+  ];
+}
 
 /** Task History rows shown before "Show all". */
 const HISTORY_ROWS = 6;
 const NO_HISTORY: HistoryEvent[] = [];
 
-export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTaskModalProps) {
-  const [tab, setTab] = useState('details');
+export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab }: ViewTaskModalProps) {
+  const [tab, setTab] = useState<ViewTaskTab>(initialTab ?? DEFAULT_TAB);
+  const actions = useTaskActions();
 
   const [printing, setPrinting] = useState<'label' | 'docket' | 'pod' | null>(null);
   const [printError, setPrintError] = useState('');
@@ -74,25 +89,44 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
     retry: false,
   });
   const alertRows = alertEvents.data?.data;
-  const history = useMemo(
-    () => (task ? mergeHistory(
-          alertRows?.length ? [...task.history, ...alertHistoryEvents(alertRows)] : task.history,
-          priceLog ?? [],
-        ) : NO_HISTORY),
-    [task, priceLog, alertRows],
-  );
+  /*
+    The Ops Log — one query shared with the tab, the banner and Task History
+    (same key, so no second fetch). Like the other timelines, a failure just
+    leaves the notes out of history; the tab reports the error itself.
+  */
+  const opsLog = useOpsLog(open && task ? task.id : null);
+  const opsNotes = opsLog.data?.data;
+  const opsTotal = opsLog.data?.summary.total ?? 0;
+  const tabs = useMemo(() => tabsFor(opsTotal), [opsTotal]);
+  const history = useMemo(() => {
+    if (!task) return NO_HISTORY;
+    const extra = [
+      ...(alertRows?.length ? alertHistoryEvents(alertRows) : []),
+      ...(opsNotes?.length ? opsLogHistoryEvents(opsNotes) : []),
+    ];
+    return mergeHistory(extra.length ? [...task.history, ...extra] : task.history, priceLog ?? []);
+  }, [task, priceLog, alertRows, opsNotes]);
 
   // Reopening a different order should not land on the previous one's POD tab.
   useEffect(() => {
     if (open) {
-      setTab('details');
+      setTab(initialTab ?? DEFAULT_TAB);
       setShowAllHistory(false);
     }
-  }, [open, task?.id]);
+  }, [open, task?.id, initialTab]);
 
   if (!task) return null;
 
   const id = task.id;
+  // The cancellation banner's [Unassign driver]: bulk unassign answers with a
+  // partial-success shape, so a refusal arrives in failed[] rather than as a throw.
+  const unassignForCancellation = async () => {
+    const r = await actions.unassignMany([id]);
+    if (r.counts.failed > 0) {
+      throw new Error(r.failed[0]?.message ?? 'Could not unassign the driver');
+    }
+    return r;
+  };
   const print = async (kind: 'label' | 'docket' | 'pod') => {
     setPrinting(kind);
     setPrintError('');
@@ -124,7 +158,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
       */
       tabs={
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <Tabs value={tab} onChange={setTab} items={TABS} />
+          <Tabs value={tab} onChange={(v) => setTab(v as ViewTaskTab)} items={tabs} />
           <div className="flex flex-wrap items-center justify-end gap-2 py-1.5">
             {printError && (
               <span className="text-[11px] text-destructive">{printError}</span>
@@ -182,10 +216,19 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
         </div>
       }
     >
+      {/* A standing customer cancellation must be impossible to miss, so it sits above every tab. */}
+      <OpsLogBanner
+        consignmentId={task.id}
+        status={task.status}
+        driverName={task.driverAssigned ? task.driver || null : null}
+        onUnassign={unassignForCancellation}
+      />
       {tab === 'pod' ? (
         <PodPanel consignmentId={task.id} orderNo={task.orderNo || task.id} />
       ) : tab === 'quote' ? (
         <OrderQuoteReadonly key={task.id} consignmentId={task.id} />
+      ) : tab === 'opsLog' ? (
+        <OpsLogPanel key={task.id} consignmentId={task.id} autoFocus={initialTab === 'opsLog'} />
       ) : (
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* Left */}
@@ -231,7 +274,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack }: ViewTask
                 <span className="text-muted-foreground">Not measured yet</span>
               )}
             </DetailRow>
-            <DetailRow label="Operator notes">{dash(task.description)}</DetailRow>
+            <DetailRow label="Booking note (internal)">{dash(task.description)}</DetailRow>
           </Card>
 
           <Card title="Items">

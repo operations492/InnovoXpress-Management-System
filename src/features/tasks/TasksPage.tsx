@@ -5,12 +5,12 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, Icon, SplitButton, Tabs } from '@/ui';
+import { Button, ConfirmDialog, Icon, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
-import type { TaskItem } from '@/domain/types';
+import type { Task, TaskItem } from '@/domain/types';
 import { useTaskFilters } from './hooks/useTaskFilters';
 import { useTask, useTasks } from './hooks/useTasks';
 import { useSelection } from './hooks/useSelection';
@@ -19,7 +19,7 @@ import { useTaskActions } from './hooks/useTaskActions';
 import { useDrivers } from './hooks/useDrivers';
 import { useTasksStore } from '@/store/TasksProvider';
 import { TaskToolbar } from './components/TaskToolbar';
-import type { ToolbarActions } from './components/TaskToolbar';
+import type { OpsFilter, ToolbarActions } from './components/TaskToolbar';
 import { TaskTable } from './components/TaskTable';
 import type { ColumnHandlers } from './components/taskColumns';
 import { DateFilterMenu } from './components/DateFilterMenu';
@@ -37,6 +37,10 @@ import type { QuoteHandoff } from '@/features/quotes/quoteDraft';
 
 const TAB_ITEMS = TASK_TABS.map((t) => ({ value: t, label: TAB_LABELS[t] }));
 
+/** Client-side Ops Log filter over the loaded rows (the row summary comes with the list). */
+const matchesOpsFilter = (t: Task, f: OpsFilter) =>
+  f === 'any' || (f === 'open' ? (t.opsLog?.openActions ?? 0) > 0 : t.opsLog?.cancellation != null);
+
 export function TasksPage() {
   const { flash } = useToast();
   const {
@@ -52,7 +56,18 @@ export function TasksPage() {
     clearChecklists,
     setSort,
   } = useTaskFilters();
-  const { allTasks, rows, totals } = useTasks(filters);
+  const { allTasks, rows: loadedRows, totals: loadedTotals } = useTasks(filters);
+  // Ops Log filter: local and client-side, over whatever the tab and filters
+  // loaded — every list row already carries its Ops Log summary.
+  const [opsFilter, setOpsFilter] = useState<OpsFilter>('any');
+  const rows = useMemo(
+    () => (opsFilter === 'any' ? loadedRows : loadedRows.filter((t) => matchesOpsFilter(t, opsFilter))),
+    [loadedRows, opsFilter],
+  );
+  const totals = useMemo(
+    () => (opsFilter === 'any' ? loadedTotals : { ...loadedTotals, count: rows.length }),
+    [loadedTotals, opsFilter, rows.length],
+  );
   const selection = useSelection();
   const columns = useTableColumns();
   const actions = useTaskActions();
@@ -60,12 +75,16 @@ export function TasksPage() {
   // Modal / popover state.
   const [cardId, setCardId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
+  // Which tab the order view opens on; undefined keeps the view's own default.
+  const [viewTab, setViewTab] = useState<'opsLog' | undefined>(undefined);
   const [trackId, setTrackId] = useState<string | null>(null);
   const [statusId, setStatusId] = useState<string | null>(null);
   const [showNewTask, setShowNewTask] = useState(false);
   const [showTableSettings, setShowTableSettings] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTaskId, setAssignTaskId] = useState<string | null>(null); // null = bulk
+  const [unassignConfirmOpen, setUnassignConfirmOpen] = useState(false);
+  const [unassignBusy, setUnassignBusy] = useState(false);
 
   // Quick quote, and the quote it hands to the New consignment window.
   const [quickQuoteOpen, setQuickQuoteOpen] = useState(false);
@@ -133,9 +152,20 @@ export function TasksPage() {
     setAssignOpen(true);
   }, []);
 
+  // Both set together, so the view opens straight onto the asked-for tab.
+  const openView = useCallback((id: string, tab?: 'opsLog') => {
+    setViewTab(tab);
+    setViewId(id);
+  }, []);
+  const closeView = useCallback(() => {
+    setViewId(null);
+    setViewTab(undefined);
+  }, []);
+
   const handlers: ColumnHandlers = useMemo(
     () => ({
-      onView: (id) => setViewId(id),
+      onView: (id) => openView(id),
+      onOpenOpsLog: (task) => openView(task.id, 'opsLog'),
       onAssign: (id) => openAssign(id),
       onChangeStatus: (id) => setStatusId(id),
       onEdit: (id) => setCardId(id),
@@ -144,14 +174,22 @@ export function TasksPage() {
       sortDir: filters.sortDir,
       onOpenTableSettings: () => setShowTableSettings(true),
     }),
-    [openAssign, setSort, filters.sortKey, filters.sortDir],
+    [openView, openAssign, setSort, filters.sortKey, filters.sortDir],
   );
+
+  // A selection hidden by the new filter would still be acted on by the bulk
+  // bar, so changing the filter clears it — the same rule as a tab change.
+  const onOpsFilterChange = (f: OpsFilter) => {
+    setOpsFilter(f);
+    selection.clear();
+  };
 
   /* ------------------------------------------------------- Toolbar handlers */
   const toolbarActions: ToolbarActions = useMemo(
     () => ({
       onNewTask: () => setShowNewTask((s) => !s),
       onAssign: () => (selection.selected.length ? openAssign(null) : needSelection()),
+      onUnassign: () => (selection.selected.length ? setUnassignConfirmOpen(true) : needSelection()),
       onTableSettings: () => setShowTableSettings(true),
       onEditFirst: () => (rows.length ? setCardId(rows[0].id) : needSelection()),
       onClearSelection: selection.clear,
@@ -195,6 +233,42 @@ export function TasksPage() {
   const doChangeStatus = (status: TaskStatus) => {
     if (statusId) void actions.changeStatus(statusId, status);
     setStatusId(null);
+  };
+  // Offered only while the order is still Assigned: once a driver has started,
+  // the server refuses to take the job back.
+  const statusUnassign =
+    statusTask && statusTask.status === 'ASSIGNED'
+      ? {
+          driverName: statusTask.driverAssigned ? statusTask.driver : null,
+          // Through the bulk endpoint so a refusal (e.g. the driver already
+          // started) comes back as a message the modal shows inline; the modal
+          // closes itself on success.
+          onUnassign: async () => {
+            const r = await actions.unassignMany([statusTask.id]);
+            if (r.counts.failed > 0) throw new Error(r.failed[0]?.message ?? 'Could not unassign');
+          },
+        }
+      : undefined;
+
+  /* -------------------------------------------------------- Bulk unassign */
+  const unassignCount = selection.selected.length;
+  const doUnassignMany = async () => {
+    const ids = selection.selected;
+    if (!ids.length) return;
+    setUnassignBusy(true);
+    try {
+      const { counts, failed } = await actions.unassignMany(ids);
+      const skipped = failed.length
+        ? ` · ${counts.failed} skipped: ${failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ')}`
+        : '';
+      flash(`${counts.unassigned} unassigned${skipped}`);
+      selection.clear();
+    } catch (e) {
+      flash(`Could not unassign: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setUnassignBusy(false);
+      setUnassignConfirmOpen(false);
+    }
   };
 
   /* ------------------------------------------------------------------- Card */
@@ -264,7 +338,7 @@ export function TasksPage() {
       </div>
 
       {filters.tab === 'search' ? (
-        <SearchPanel onView={(id) => setViewId(id)} />
+        <SearchPanel onView={(id) => openView(id)} />
       ) : (
         <>
           <TaskToolbar
@@ -273,6 +347,8 @@ export function TasksPage() {
             tableQ={filters.tableQ}
             onTableQ={setTableQ}
             actions={toolbarActions}
+            opsFilter={opsFilter}
+            onOpsFilterChange={onOpsFilterChange}
           />
           <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
             <NewConsignmentCard
@@ -306,7 +382,24 @@ export function TasksPage() {
         pending={assigning}
         lockedReason={assignLocked}
       />
-      <ChangeStatusModal open={!!statusId} task={statusTask} onClose={() => setStatusId(null)} onSave={doChangeStatus} />
+      <ChangeStatusModal
+        open={!!statusId}
+        task={statusTask}
+        onClose={() => setStatusId(null)}
+        onSave={doChangeStatus}
+        unassign={statusUnassign}
+      />
+      <ConfirmDialog
+        open={unassignConfirmOpen}
+        title={`Unassign ${unassignCount} orders?`}
+        body="Only orders still Assigned are changed — orders a driver has already started are skipped. Their drivers are told the job was removed."
+        confirmLabel="Unassign"
+        busy={unassignBusy}
+        onConfirm={doUnassignMany}
+        onCancel={() => {
+          if (!unassignBusy) setUnassignConfirmOpen(false);
+        }}
+      />
       <TaskCardModal
         open={!!cardId}
         task={cardTask}
@@ -325,10 +418,11 @@ export function TasksPage() {
       <ViewTaskModal
         open={!!viewId}
         task={viewTask}
-        onClose={() => setViewId(null)}
+        initialTab={viewTab}
+        onClose={closeView}
         onTrack={(id) => setTrackId(id)}
         onEdit={(id) => {
-          setViewId(null);
+          closeView();
           setCardId(id);
         }}
       />

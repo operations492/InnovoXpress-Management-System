@@ -39,6 +39,8 @@ export interface UseQuoteDraft {
   setReason(key: string, text: string): void;
   setAfterHours(v: boolean | null): void;
   setTypedKm(v: number | null): void;
+  /** % off this quote's total, after tax; null = no discount (0). Clamped to 0–100. */
+  setDiscountPct(v: number | null): void;
   recalculate(): Promise<QuoteCalcDto | null>;
   /** `baseline` = the inputs the caller's form/picker reset will produce. */
   reset(draft?: QuoteDraft | null, baseline?: QuoteInputs): void;
@@ -58,7 +60,8 @@ const previousOf = (i: QuoteInputs): Previous => ({
 const hasPriceEdits = (d: QuoteDraft): boolean =>
   Object.keys(d.overrides).length > 0 ||
   Object.keys(d.serviceOverrides).length > 0 ||
-  Object.keys(d.reasons).length > 0;
+  Object.keys(d.reasons).length > 0 ||
+  (d.discountPct ?? 0) > 0;
 
 /**
  * A seeded draft (from a stored quote) can carry a price for the After Hour
@@ -182,7 +185,7 @@ export function useQuoteDraft(opts: {
     if (!clearEdits && !clearKm) return;
     update((cur) => ({
       ...cur,
-      ...(clearEdits ? { overrides: {}, serviceOverrides: {}, reasons: {} } : {}),
+      ...(clearEdits ? { overrides: {}, serviceOverrides: {}, reasons: {}, discountPct: 0 } : {}),
       ...(clearKm ? { typedKm: null } : {}),
     }));
     if (clearEdits) setNotice(DRAFT_CLEARED_NOTICE);
@@ -240,6 +243,15 @@ export function useQuoteDraft(opts: {
 
   const setAfterHours = useCallback((v: boolean | null) => update((d) => ({ ...d, afterHours: v })), [update]);
   const setTypedKm = useCallback((v: number | null) => update((d) => ({ ...d, typedKm: v })), [update]);
+  // Like every other draft edit: it moves calcKey, so the price reads stale until recalculated.
+  const setDiscountPct = useCallback(
+    (v: number | null) =>
+      update((d) => ({
+        ...d,
+        discountPct: v === null || !Number.isFinite(v) ? 0 : Math.min(Math.max(v, 0), 100),
+      })),
+    [update],
+  );
 
   return {
     draft,
@@ -255,6 +267,7 @@ export function useQuoteDraft(opts: {
     setReason,
     setAfterHours,
     setTypedKm,
+    setDiscountPct,
     recalculate,
     reset,
   };

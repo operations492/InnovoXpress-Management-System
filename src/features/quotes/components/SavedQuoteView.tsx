@@ -126,7 +126,7 @@ export function SavedQuoteView({ quote: q, heading }: SavedQuoteViewProps) {
         {ahChange && <Reason change={ahChange} />}
       </div>
 
-      <QuoteTotals card={q.card} final={q.final} />
+      <QuoteTotals card={q.card} final={q.final} discountReason={changeOf('discountPct')?.reason} />
 
       <WaitingTerms text={q.waitingTerms.text} />
 

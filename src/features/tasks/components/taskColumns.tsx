@@ -2,7 +2,7 @@
  * Column definitions for the task table. Each special cell is its OWN click target
  * (the prototype's distinct interactions): the destination opens View, the driver
  * cell opens Assign, the status chip opens Change Status, the pencil opens the Task
- * Card, and the ▾ menu offers View / Change Status. There is no Delete: the backend
+ * Card, and the ▾ menu offers View / Ops Log / Change Status. There is no Delete: the backend
  * has no order delete, by design.
  */
 import { useState } from 'react';
@@ -11,6 +11,7 @@ import { Icon, IconButton, Popover, StatusChip } from '@/ui';
 import type { ColumnDef } from '@/ui';
 import { cn } from '@/lib/utils';
 import { dash } from '@/domain/format';
+import { formatInZone } from '@/domain/businessTime';
 import { isEditable } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { COLUMNS } from '../tasks.types';
@@ -24,6 +25,8 @@ export interface ColumnHandlers {
   sortKey: string | null;
   sortDir: 'asc' | 'desc';
   onOpenTableSettings: () => void;
+  /** Opens the order view on its Ops Log tab. The menu item is hidden without it. */
+  onOpenOpsLog?: (task: Task) => void;
 }
 
 const TEXT_ACCESSOR: Record<string, (t: Task) => string> = {
@@ -149,6 +152,16 @@ export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
               h.onView(task.id);
             }}
           />
+          {h.onOpenOpsLog && (
+            <MenuItem
+              icon={<Icon name="note" size={15} />}
+              label={task.opsLog?.count ? `Ops Log (${task.opsLog.count})` : 'Ops Log'}
+              onClick={() => {
+                close();
+                h.onOpenOpsLog?.(task);
+              }}
+            />
+          )}
           <MenuItem
             icon={<Icon name="refresh" size={15} />}
             label="Change Status"
@@ -172,6 +185,49 @@ export function HighTag() {
     >
       High
     </span>
+  );
+}
+
+const TAG = 'shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none tracking-wide';
+const opsTime = (iso: string) =>
+  formatInZone(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'en-US');
+
+/**
+ * The Ops Log flags a row carries: a grey note count, a red CANCELLED while a
+ * customer cancellation stands, and an amber Action while any note awaits one.
+ * Retracted notes are already excluded by the server. Renders nothing for an
+ * order with no notes.
+ */
+export function OpsLogBadges({ task }: { task: Task }) {
+  const log = task.opsLog;
+  if (!log || (log.count === 0 && !log.cancellation && log.openActions === 0)) return null;
+  const countTitle =
+    `${log.count} ${log.count === 1 ? 'note' : 'notes'}` +
+    (log.lastAt ? ` · last by ${log.lastByName ?? 'unknown'} at ${opsTime(log.lastAt)}` : '');
+  return (
+    <>
+      {log.count > 0 && (
+        <span title={countTitle} className={cn(TAG, 'bg-muted text-muted-foreground')}>
+          {log.count}
+        </span>
+      )}
+      {log.cancellation && (
+        <span
+          title={`Cancelled by customer · ${opsTime(log.cancellation.at)} · ${log.cancellation.byName}`}
+          className={cn(TAG, 'bg-danger text-white')}
+        >
+          Cancelled
+        </span>
+      )}
+      {log.openActions > 0 && (
+        <span
+          title={`${log.openActions} open ${log.openActions === 1 ? 'action' : 'actions'} in the Ops Log`}
+          className={cn(TAG, 'bg-warning text-white')}
+        >
+          Action
+        </span>
+      )}
+    </>
   );
 }
 
@@ -206,10 +262,11 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
       return {
         ...base,
         render: (t: Task) =>
-          tagOn === 'dest' && t.priority === 'High' ? (
+          tagOn === 'dest' ? (
             <span className="flex items-center gap-1.5">
-              <HighTag />
+              {t.priority === 'High' && <HighTag />}
               <DestCell task={t} onView={h.onView} />
+              <OpsLogBadges task={t} />
             </span>
           ) : (
             <DestCell task={t} onView={h.onView} />
@@ -233,6 +290,7 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
             >
               {dash(t.orderNo)}
             </button>
+            <OpsLogBadges task={t} />
           </span>
         ),
       };

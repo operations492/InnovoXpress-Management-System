@@ -815,7 +815,7 @@ export interface RouteStopDto {
   lat: number;
   lng: number;
   /** Empty when the stop still matches the plan. */
-  issues: Array<'delivered' | 'reassigned' | 'unassigned' | 'address-moved'>;
+  issues: Array<'delivered' | 'reassigned' | 'unassigned' | 'address-moved' | 'out-of-order'>;
 }
 
 export interface RouteDto {
@@ -838,6 +838,21 @@ export interface RouteDto {
   /** Any stop changed underneath the plan. A flag for a human, never an action. */
   needsReview: boolean;
   trafficAware: boolean;
+  /** Optional so an older backend still type-checks. */
+  progress?: { delivered: number; total: number };
+  /** `seq` of the next stop still to be visited; null when none is left. */
+  nextSeq?: number | null;
+  /** When (and at which version) the plan was last sent to the driver. */
+  sent?: { at: string; version: number } | null;
+  /** The plan was edited after it was last sent. */
+  changedSinceSent?: boolean;
+  /**
+   * False when the line is straight segments and the km/time are from before the
+   * last change — recalculate to get road figures again. Optional for older backends.
+   */
+  accurate?: boolean;
+  /** When the road line and figures were last calculated by the engine. */
+  calculatedAt?: string | null;
 }
 
 /** What the optimiser WOULD do. Applying it is a separate reorder. */
@@ -847,8 +862,9 @@ export interface RouteOptimiseDto {
   version: number;
   unchanged: boolean;
   current: { distanceM: number | null; durationS: number | null };
-  proposed: { distanceM: number; durationS: number };
-  saves: { distanceM: number; durationS: number };
+  /** Null when the engine could not measure the proposed order. */
+  proposed: { distanceM: number | null; durationS: number | null };
+  saves: { distanceM: number | null; durationS: number | null };
 }
 
 /**
@@ -860,6 +876,13 @@ export interface BulkAssignResultDto {
   assigned: string[];
   failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
   counts: { requested: number; assigned: number; failed: number };
+}
+
+/** Bulk unassign, reported per order like bulk assign — no rollback. */
+export interface BulkUnassignResultDto {
+  unassigned: string[];
+  failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
+  counts: { requested: number; unassigned: number; failed: number };
 }
 
 export interface RoutePlaceInput {
@@ -877,6 +900,87 @@ function queryOf(params: object): string {
   }
   const s = qs.toString();
   return s ? `?${s}` : '';
+}
+
+/* --- ops log -------------------------------------------------------------
+ * Internal, signed, append-only notes per consignment. Operator+ only: a driver
+ * gets 403 on every notes route, and the driver-readable order detail never
+ * carries them. A note never changes an order's status; a standing
+ * CANCELLATION only makes the server refuse assignment (409
+ * CANCELLATION_ON_FILE) until it is withdrawn ("Reinstate").
+ */
+
+export type OpsNoteKind = 'NOTE' | 'CUSTOMER' | 'EXCEPTION' | 'CANCELLATION';
+export type OpsContactChannel = 'PHONE' | 'EMAIL' | 'PORTAL' | 'IN_PERSON' | 'OTHER';
+/** `all` is the default; the console fetches `all` and filters client-side. */
+export type OpsNotesFilter = 'all' | 'open' | 'cancellation' | 'exception';
+
+export interface OpsNoteDto {
+  id: string;
+  kind: OpsNoteKind;
+  body: string;
+  /** Who the customer contact was. Always both set on a CANCELLATION. */
+  contact: { name: string | null; channel: OpsContactChannel | null } | null;
+  /** The order's status when the note was written (a ConsignmentStatus). */
+  statusAtWrite: string;
+  driverAtWrite: { id: string; name: string } | null;
+  needsAction: boolean;
+  author: { id: string; name: string; role: 'operator' | 'admin' };
+  /** ISO. */
+  createdAt: string;
+  resolved: { at: string; byName: string; resolution: string } | null;
+  withdrawn: { at: string; byName: string; reason: string } | null;
+  retracted: { at: string; byName: string; reason: string } | null;
+  /** What the caller may do to this entry right now — the server decides. */
+  can: { resolve: boolean; withdraw: boolean; retract: boolean };
+}
+
+/** The cancellation that currently stands (not withdrawn, not retracted). */
+export interface OpsCancellationDto {
+  id: string;
+  /** ISO. */
+  at: string;
+  byName: string;
+  statusAtWrite: string;
+  contactName: string;
+  contactChannel: OpsContactChannel;
+  body: string;
+}
+
+/** Computed over every note, whatever the filter; retracted notes never count. */
+export interface OpsLogSummaryDto {
+  total: number;
+  openActions: number;
+  cancellation: OpsCancellationDto | null;
+}
+
+export interface OpsNotesResponseDto {
+  /** Newest first, at most 300, filtered. */
+  data: OpsNoteDto[];
+  summary: OpsLogSummaryDto;
+  /** The order's booking note (`generalNote`), read-only here. */
+  bookingNote: string | null;
+}
+
+/** The digest every GET /api/consignments row carries. Retracted notes excluded. */
+export interface OpsLogRowSummaryDto {
+  count: number;
+  openActions: number;
+  cancellation: { at: string; byName: string } | null;
+  lastAt: string | null;
+  lastByName: string | null;
+}
+
+export interface CreateOpsNoteInput {
+  /** Defaults to NOTE on the server. */
+  kind?: OpsNoteKind;
+  /** 1..2000 characters after trimming. */
+  body: string;
+  /** 1..120 characters; required (with the channel) for a CANCELLATION. */
+  contactName?: string;
+  contactChannel?: OpsContactChannel;
+  /** Forced on by the server for EXCEPTION, and for CANCELLATION with a driver attached. */
+  needsAction?: boolean;
 }
 
 /* -------------------------------------------------------------------- endpoints */
@@ -1050,6 +1154,8 @@ export const api = {
       notes?: string | null;
       /** This invoice only; null goes back to the customer's saved details. */
       billTo?: BillToOverrideDto | null;
+      /** Invoice-level discount % on the total after tax. Admin-only. */
+      discountPct?: number;
     },
   ) => patch<InvoiceDetailDto>(`/api/invoices/${id}`, body),
 
@@ -1251,6 +1357,9 @@ export const api = {
   assignBulk: (consignmentIds: string[], driverId: string) =>
     post<BulkAssignResultDto>('/api/consignments/assign-bulk', { consignmentIds, driverId }),
 
+  unassignBulk: (consignmentIds: string[]) =>
+    post<BulkUnassignResultDto>('/api/consignments/unassign-bulk', { consignmentIds }),
+
   createRoute: (payload: {
     driverId: string;
     consignmentIds: string[];
@@ -1263,13 +1372,32 @@ export const api = {
   routeForDriver: (driverId: string) =>
     get<{ route: RouteDto | null }>(`/api/routes/driver/${driverId}`),
 
-  reorderRoute: (routeId: string, consignmentIds: string[], version: number) =>
-    patch<RouteDto>(`/api/routes/${routeId}/sequence`, { consignmentIds, version }),
+  /** `recalculate` asks the engine for a fresh road line; sent only when true. */
+  reorderRoute: (routeId: string, consignmentIds: string[], version: number, recalculate?: boolean) =>
+    patch<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/sequence`, {
+      consignmentIds,
+      version,
+      ...(recalculate ? { recalculate: true } : {}),
+    }),
+
+  /** Redraw the saved order on the road. Same shape as `reorderRoute`; a stale version is a 409. */
+  recalculateRoute: (routeId: string, version: number) =>
+    post<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/recalculate`, { version }),
 
   optimiseRoute: (routeId: string) =>
     post<RouteOptimiseDto>(`/api/routes/${routeId}/optimise`, {}),
 
   clearRoute: (driverId: string) => del<{ cleared: boolean }>(`/api/routes/driver/${driverId}`),
+
+  /** Send the plan to the driver. Same shape as `routeForDriver`. */
+  sendRoute: (routeId: string) =>
+    post<{ route: RouteDto | null }>(`/api/routes/${encodeURIComponent(routeId)}/send`, {}),
+
+  /** Drop one stop from the plan. Same shape as `reorderRoute`; a stale version is a 409. */
+  removeRouteStop: (routeId: string, consignmentId: string, version: number) =>
+    del<RouteDto>(
+      `/api/routes/${encodeURIComponent(routeId)}/stops/${encodeURIComponent(consignmentId)}?version=${version}`,
+    ),
 
   /** Who am I — role and active flag come from our database, not the token. */
   /** `timeZone` is the business's IANA zone (BUSINESS_TIME_ZONE on the server). */
@@ -1508,6 +1636,44 @@ export const api = {
   /** The job's price history: quotes saved for it and every switch. */
   invoiceLinePriceLog: async (id: string, lineId: string) =>
     (await get<{ rows: PriceLogDto[] }>(`/api/invoices/${id}/lines/${lineId}/price-log`)).rows,
+
+  /* ------------------------------------------------------------- ops log */
+  // Operator+ only; a driver gets 403. No edit or delete: entries are closed
+  // out (resolve / withdraw / retract), each with a reason, never rewritten.
+
+  /** The order's notes, newest first, with a summary over all of them. 404 for an unknown order. */
+  listOpsNotes: (id: string, filter?: OpsNotesFilter) =>
+    get<OpsNotesResponseDto>(
+      `/api/consignments/${encodeURIComponent(id)}/notes${queryOf({ filter })}`,
+    ),
+  /** 409 CANCELLATION_ON_FILE when a cancellation already stands; 409 ORDER_DELIVERED for one on a delivered order. */
+  addOpsNote: async (id: string, input: CreateOpsNoteInput) =>
+    (await post<{ data: OpsNoteDto }>(`/api/consignments/${encodeURIComponent(id)}/notes`, input))
+      .data,
+  /** Mark an open action done. 409 if it is not open (the message names who closed it). */
+  resolveOpsNote: async (id: string, noteId: string, resolution: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/resolve`,
+        { resolution },
+      )
+    ).data,
+  /** "Reinstate": withdraw a standing cancellation. 409 if it no longer stands. */
+  withdrawOpsNote: async (id: string, noteId: string, reason: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/withdraw`,
+        { reason },
+      )
+    ).data,
+  /** Admin any time; the author within 15 minutes (else 403). 409 if already retracted. */
+  retractOpsNote: async (id: string, noteId: string, reason: string) =>
+    (
+      await post<{ data: OpsNoteDto }>(
+        `/api/consignments/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}/retract`,
+        { reason },
+      )
+    ).data,
 };
 
 
@@ -1897,7 +2063,15 @@ export interface InvoiceLineDto {
   /** CARD for every job not priced from a saved quote. */
   priceSource: 'CARD' | 'QUOTE';
   /** The saved quote this job was priced against, if any. */
-  quote: { id: string; ref: string; version: number; createdAt: string; createdBy: string } | null;
+  quote: {
+    id: string;
+    ref: string;
+    version: number;
+    createdAt: string;
+    createdBy: string;
+    /** The quote's discount % on its total after tax. Missing → 0. */
+    discountPct?: number;
+  } | null;
   /** Why the saved quote was not used (another customer or service level). */
   quoteNote: string | null;
   cardLevyPct: number | null;
@@ -1945,7 +2119,13 @@ export interface InvoiceDto {
   serviceTotal: number;
   levyTotal: number;
   taxTotal: number;
+  /** The amount payable: after tax and after the invoice discount. */
   grandTotal: number;
+  /** Invoice-level discount % on the total after tax. Missing → 0. */
+  discountPct?: number;
+  discountAmount?: number;
+  /** The total after tax, before the discount. */
+  totalBeforeDiscount?: number;
   notes: string | null;
   createdAt: string;
   createdBy: { id: string; email: string } | null;
@@ -2334,7 +2514,13 @@ export interface QuoteTotalsDto {
   lines: QuoteCalcLineDto[];
   subTotal: number;
   taxAmount: number;
+  /** After tax and after the discount. */
   total: number;
+  /** Discount % on the total after tax. Missing → 0. */
+  discountPct?: number;
+  discountAmount?: number;
+  /** The total after tax, before the discount. */
+  totalBeforeDiscount?: number;
 }
 export interface QuoteValueDto {
   card: number | null;
@@ -2649,6 +2835,8 @@ export interface CalculateQuotePayload {
   typedKm: number | null;
   overrides: Partial<Record<QuoteValueField, number>>;
   serviceOverrides: { additionalServiceId: string; price: number }[];
+  /** Discount % on the total after tax; a non-zero value needs `reasons.discount`. */
+  discountPct?: number;
 }
 export interface SaveQuickQuotePayload extends CalculateQuotePayload {
   reasons: Record<string, string>;
@@ -2661,6 +2849,8 @@ export interface SaveOrderQuotePayload {
   typedKm: number | null;
   overrides: Partial<Record<QuoteValueField, number>>;
   serviceOverrides: { additionalServiceId: string; price: number }[];
+  /** Discount % on the total after tax; a non-zero value needs `reasons.discount`. */
+  discountPct?: number;
   reasons: Record<string, string>;
   calcHash: string;
   fromQuickQuote: boolean;

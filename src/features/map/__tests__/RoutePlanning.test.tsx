@@ -323,7 +323,7 @@ describe('a driver’s planned route', () => {
     await userEvent.click(await screen.findByRole('button', { name: /apply/i }));
 
     await waitFor(() => expect(patched).toHaveLength(1));
-    expect(patched[0]).toEqual({ consignmentIds: ['p2', 'p1'], version: 3 });
+    expect(patched[0]).toEqual({ consignmentIds: ['p2', 'p1'], version: 3, recalculate: true });
   });
 
   it('flags a stop that changed under the plan rather than rewriting it', async () => {

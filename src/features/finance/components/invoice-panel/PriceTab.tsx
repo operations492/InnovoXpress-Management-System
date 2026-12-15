@@ -1042,6 +1042,14 @@ export function PriceTab({
           </table>
         </div>
 
+        {/* A quote's discount is never carried onto the invoice job by job: the
+            invoice has one discount of its own, on its total after tax. */}
+        {line.quote && (line.quote.discountPct ?? 0) > 0 && (
+          <p className="mt-2 text-[12px] text-muted-foreground">
+            {`Quoted with ${Number((line.quote.discountPct ?? 0).toFixed(2))}% discount (${line.quote.ref}) — not applied per job; use the invoice discount if needed.`}
+          </p>
+        )}
+
         {/* The server's own working, for when a number needs defending. Closed
             by default: most people came to read a price, not audit it. */}
         {line.ratingNotes && (

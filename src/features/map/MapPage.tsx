@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Icon, IconButton } from '@/ui';
+import { ConfirmDialog, Icon, IconButton } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { isEditable } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
@@ -265,17 +265,88 @@ export function MapPage() {
     );
   };
 
-  const doCreateRoute = (input: Parameters<typeof routeActions.create.mutate>[0]) => {
+  /**
+   * Bulk unassign acts on the ASSIGNED orders only: anything a driver has started
+   * is refused by the server anyway, and offering it here would only inflate the
+   * count the operator is asked to confirm.
+   */
+  const selectedAssigned = useMemo(
+    () => selected.filter((p) => p.status === 'ASSIGNED'),
+    [selected],
+  );
+  /** Every selected order already has a driver — the bar's labels follow this. */
+  const allAssigned = selected.length > 0 && selected.every((p) => p.driver !== null);
+  const [unassignOpen, setUnassignOpen] = useState(false);
+
+  const doBulkUnassign = async () => {
+    try {
+      const res = await routeActions.unassignBulk.mutateAsync(selectedAssigned.map((p) => p.id));
+      let summary = `${res.counts.unassigned} unassigned`;
+      if (res.counts.failed > 0) {
+        // Same rule as bulk assign: name each order that did not make it, and why.
+        summary +=
+          ` · ${res.counts.failed} skipped: ` +
+          res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ');
+      }
+      flash(summary);
+      clearSelection();
+    } catch (err) {
+      flash(`Could not unassign: ${(err as Error).message}`);
+    } finally {
+      setUnassignOpen(false);
+    }
+  };
+
+  /**
+   * Assign & route: give the still-unassigned orders to the driver, then save the
+   * plan, then open that driver on the DRIVERS tab so the new route is on screen.
+   *
+   * Held in its own flag rather than read from the two mutations, so the busy
+   * state cannot blink off in the gap between the first finishing and the second
+   * starting.
+   */
+  const [assigningRoute, setAssigningRoute] = useState(false);
+
+  const doCreateRoute = async (input: Parameters<typeof routeActions.create.mutate>[0]) => {
     setRouteError(null);
-    routeActions.create.mutate(input, {
-      onSuccess: () => {
-        // Deliberately does NOT open the route. The operator carries on selecting;
-        // the plan is read later from the DRIVERS tab.
-        setShowCreateRoute(false);
-        clearSelection();
-      },
-      onError: (err) => setRouteError((err as Error).message),
-    });
+    setAssigningRoute(true);
+    try {
+      const chosen = new Set(input.consignmentIds);
+      const toAssign = selected
+        .filter((p) => chosen.has(p.id) && p.status === 'UNASSIGNED')
+        .map((p) => p.id);
+
+      if (toAssign.length > 0) {
+        const res = await routeActions.assignBulk.mutateAsync({
+          ids: toAssign,
+          driverId: input.driverId,
+        });
+        if (res.counts.failed > 0) {
+          // A route over orders the driver does not hold would be refused anyway;
+          // name each one so the operator has something to go and fix.
+          setRouteError(
+            `${res.counts.failed} of ${res.counts.requested} orders could not be assigned, so no ` +
+              'route was created: ' +
+              res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; '),
+          );
+          return;
+        }
+      }
+
+      await routeActions.create.mutateAsync(input);
+
+      setShowCreateRoute(false);
+      clearSelection();
+      // Open the new plan. SELECT_DRIVER toggles, so clear first — re-selecting the
+      // driver already selected would otherwise deselect them.
+      dispatch({ type: 'SELECT_TAB', tab: 'drivers' });
+      dispatch({ type: 'CLEAR_DRIVER' });
+      dispatch({ type: 'SELECT_DRIVER', driverId: input.driverId });
+    } catch (err) {
+      setRouteError((err as Error).message);
+    } finally {
+      setAssigningRoute(false);
+    }
   };
 
   /* ---- the selected driver's plan --------------------------------- */
@@ -417,7 +488,9 @@ export function MapPage() {
               cannot silently rewrite the selection the dialog is acting on. */}
           <RectangleSelect
             onSelect={onLasso}
-            enabled={!showCreateRoute && !bulkAssignOpen && !assignId && !cardId && !viewId}
+            enabled={
+              !showCreateRoute && !bulkAssignOpen && !unassignOpen && !assignId && !cardId && !viewId
+            }
           />
           {plannedRoute && (
             <RouteLayer
@@ -536,10 +609,18 @@ export function MapPage() {
           <SelectionBar
             count={selected.length}
             routable={selected.filter((p) => p.receiverLat !== null && p.receiverLng !== null).length}
+            unassignable={selectedAssigned.length}
+            allAssigned={allAssigned}
             onAssign={() => setBulkAssignOpen(true)}
+            onUnassign={() => setUnassignOpen(true)}
             onCreateRoute={() => setShowCreateRoute(true)}
             onClear={clearSelection}
-            busy={routeActions.assignBulk.isPending || routeActions.create.isPending}
+            busy={
+              assigningRoute ||
+              routeActions.assignBulk.isPending ||
+              routeActions.unassignBulk.isPending ||
+              routeActions.create.isPending
+            }
           />
         </div>
 
@@ -650,6 +731,9 @@ export function MapPage() {
                     routeId: proposal.routeId,
                     consignmentIds: proposal.consignmentIds,
                     version: proposal.version,
+                    // Applying an optimised order is the one reorder that asks the
+                    // server to re-measure the route, so its saved cost matches.
+                    recalculate: true,
                   },
                   {
                     onSuccess: () => setProposal(null),
@@ -706,13 +790,23 @@ export function MapPage() {
         pending={routeActions.assignBulk.isPending}
       />
 
+      <ConfirmDialog
+        open={unassignOpen}
+        title={`Unassign ${selectedAssigned.length} order${selectedAssigned.length === 1 ? '' : 's'}?`}
+        body="Orders a driver has already started are skipped. Drivers are told the job was removed, and the orders leave their planned routes."
+        confirmLabel="Unassign"
+        busy={routeActions.unassignBulk.isPending}
+        onConfirm={() => void doBulkUnassign()}
+        onCancel={() => setUnassignOpen(false)}
+      />
+
       <CreateRouteModal
         open={showCreateRoute}
         onClose={() => setShowCreateRoute(false)}
         tasks={selected}
         drivers={drivers}
-        onSave={doCreateRoute}
-        pending={routeActions.create.isPending}
+        onSave={(input) => void doCreateRoute(input)}
+        pending={assigningRoute}
         error={routeError}
       />
 

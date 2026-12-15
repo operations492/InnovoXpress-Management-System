@@ -50,18 +50,41 @@ export function useRouteActions() {
     onSuccess: (_r, vars) => refresh(vars.driverId),
   });
 
+  /**
+   * The same set as `assignBulk` — consignments (map pins are nested under it),
+   * drivers, and the planned route. The orders may have come from several drivers,
+   * so every cached plan is refreshed rather than one driver's.
+   */
+  const unassignBulk = useMutation({
+    mutationFn: (ids: string[]) => api.unassignBulk(ids),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['routes'] });
+      void qc.invalidateQueries({ queryKey: ['consignments'] });
+      void qc.invalidateQueries({ queryKey: ['drivers'] });
+    },
+  });
+
   const reorder = useMutation({
     mutationFn: ({
       routeId,
       consignmentIds,
       version,
+      recalculate,
     }: {
       routeId: string;
       consignmentIds: string[];
       version: number;
-    }) => api.reorderRoute(routeId, consignmentIds, version),
+      recalculate?: boolean;
+    }) => api.reorderRoute(routeId, consignmentIds, version, recalculate),
     // Written straight into the cache rather than invalidated: the response IS the
     // whole new route, so a refetch would redraw an identical line for nothing.
+    onSuccess: (route) => qc.setQueryData(routeKey(route.driver.id), { route }),
+  });
+
+  /** Redraw the saved order on the road; the response is the whole route, as with a reorder. */
+  const recalculate = useMutation({
+    mutationFn: ({ routeId, version }: { routeId: string; version: number }) =>
+      api.recalculateRoute(routeId, version),
     onSuccess: (route) => qc.setQueryData(routeKey(route.driver.id), { route }),
   });
 
@@ -77,5 +100,42 @@ export function useRouteActions() {
     },
   });
 
-  return { create, assignBulk, reorder, optimise, clear };
+  const send = useMutation({
+    mutationFn: (routeId: string) => api.sendRoute(routeId),
+    // Same shape as `routeForDriver`, so it goes straight into the cache like a reorder.
+    onSuccess: (res) => {
+      if (res.route) qc.setQueryData(routeKey(res.route.driver.id), { route: res.route });
+    },
+  });
+
+  const removeStop = useMutation({
+    mutationFn: ({
+      routeId,
+      consignmentId,
+      version,
+    }: {
+      routeId: string;
+      consignmentId: string;
+      version: number;
+    }) => api.removeRouteStop(routeId, consignmentId, version),
+    // The response is the whole new route (as with a reorder); the map rows are
+    // refreshed as on a clear, since a stop has left the plan.
+    onSuccess: (route) => {
+      qc.setQueryData(routeKey(route.driver.id), { route });
+      void qc.invalidateQueries({ queryKey: ['consignments'] });
+      void qc.invalidateQueries({ queryKey: ['drivers'] });
+    },
+  });
+
+  return {
+    create,
+    assignBulk,
+    unassignBulk,
+    reorder,
+    recalculate,
+    optimise,
+    clear,
+    send,
+    removeStop,
+  };
 }

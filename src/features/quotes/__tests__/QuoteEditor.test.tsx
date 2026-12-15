@@ -160,6 +160,7 @@ function Harness(props: {
     setReason: (k, t) => setDraft((d) => ({ ...d, reasons: { ...d.reasons, [k]: t } })),
     setAfterHours: (v) => setDraft((d) => ({ ...d, afterHours: v })),
     setTypedKm: vi.fn(),
+    setDiscountPct: vi.fn(),
     recalculate: vi.fn(async () => null),
     reset: vi.fn(),
     ...props.spies,
