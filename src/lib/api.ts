@@ -385,6 +385,12 @@ export interface PodLegDto {
    * stale position cannot pass for a precise one. Null when none was on file.
    */
   gps?: { lat: number; lng: number; accuracyM: number | null; fixAt: string | null } | null;
+  /** The parcel code the driver scanned (or typed) at this stop. Null when none. */
+  scanCode?: string | null;
+  /** How `scanCode` was taken: read by the camera, or typed in by hand. */
+  scanMethod?: 'SCANNED' | 'KEYED' | null;
+  /** Set when one signature covered several orders (a route's batch pickup). */
+  batch?: { id: string; size: number } | null;
 }
 
 /** The two kinds of paperwork an order can carry. */
@@ -839,7 +845,7 @@ export interface RouteDto {
   needsReview: boolean;
   trafficAware: boolean;
   /** Optional so an older backend still type-checks. */
-  progress?: { delivered: number; total: number };
+  progress?: { delivered: number; total: number; pickedUp?: number };
   /** `seq` of the next stop still to be visited; null when none is left. */
   nextSeq?: number | null;
   /** When (and at which version) the plan was last sent to the driver. */
@@ -1478,6 +1484,9 @@ export const api = {
    */
   labelPdf: (id: string) => getBlob(`/api/consignments/${id}/label.pdf`),
   docketPdf: (id: string) => getBlob(`/api/consignments/${id}/docket.pdf`),
+  /** Every piece label of several orders, in the order given, as one PDF. */
+  routeLabelsPdf: (ids: string[]) =>
+    getBlob('/api/consignments/labels.pdf?' + new URLSearchParams({ ids: ids.join(',') })),
   /**
    * The proof report. 409 until the order is delivered, which is why the console
    * only offers it on a delivered order.

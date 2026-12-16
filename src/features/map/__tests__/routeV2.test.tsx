@@ -128,10 +128,31 @@ describe('RoutePanel — route planning v2', () => {
   it('shows delivered progress from route.progress', () => {
     renderPanel(route());
 
-    expect(screen.getByText('2 of 5 delivered')).toBeInTheDocument();
+    // Picked up is counted from stops[].status (DELIVERED counts as picked up).
+    expect(screen.getByTestId('route-progress')).toHaveTextContent(
+      'Picked up 2 of 5 · Delivered 2 of 5',
+    );
     const bar = screen.getByRole('progressbar', { name: 'Stops delivered' });
     expect(bar).toHaveAttribute('aria-valuenow', '2');
     expect(bar).toHaveAttribute('aria-valuemax', '5');
+  });
+
+  it('counts picked-up orders from the stop statuses', () => {
+    renderPanel(
+      route({
+        stops: [
+          stop(1, { issues: ['delivered'], status: 'DELIVERED' }),
+          stop(2, { issues: ['delivered'], status: 'DELIVERED' }),
+          stop(3, { status: 'EN_ROUTE_TO_DELIVERY' }),
+          stop(4, { status: 'PICKED_UP' }),
+          stop(5, { status: 'AT_PICKUP' }),
+        ],
+      }),
+    );
+
+    expect(screen.getByTestId('route-progress')).toHaveTextContent(
+      'Picked up 4 of 5 · Delivered 2 of 5',
+    );
   });
 
   it('marks the next stop', () => {
