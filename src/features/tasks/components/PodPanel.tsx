@@ -135,6 +135,8 @@ function LegCard({
         )}
       </header>
 
+      <LegDetails leg={leg} />
+
       {/* Stacked on phones: two ~140px tiles would shrink a wide signature to a sliver. */}
       <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:p-4">
         <FileTile
@@ -153,6 +155,52 @@ function LegCard({
       </div>
     </section>
   );
+}
+
+/**
+ * What was recorded alongside the files: who signed, how many pieces, which
+ * parcel code the driver scanned, and whether one signature covered a whole
+ * route's pickup. Every field is optional — older servers send none of them.
+ */
+function LegDetails({ leg }: { leg: PodLegDto }) {
+  const pieces = leg.itemCount;
+  const batchSize = leg.batch?.size ?? 0;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2 text-xs text-muted-foreground sm:px-4">
+      {leg.signedByName && (
+        <span className="flex items-center gap-1.5">
+          <Icon name="pencil" size={13} />
+          {`Signed by ${leg.signedByName}`}
+        </span>
+      )}
+
+      {pieces != null && (
+        <span className="flex items-center gap-1.5">
+          <Icon name="package" size={13} />
+          {`${pieces} ${pieces === 1 ? 'piece' : 'pieces'}`}
+        </span>
+      )}
+
+      <span className="font-mono text-[11px]">{scanLine(leg)}</span>
+
+      {batchSize > 1 && (
+        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+          {`Batch pickup · one signature for ${batchSize} orders`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** "Scanned" means the camera read it; "Typed in" means the driver keyed it. */
+function scanLine(leg: PodLegDto): string {
+  const code = leg.scanCode?.trim();
+  if (!code) return 'Not scanned';
+  if (leg.scanMethod === 'SCANNED') return `Scanned ${code}`;
+  if (leg.scanMethod === 'KEYED') return `Typed in: ${code}`;
+  // The API accepts a code without a method; show it without claiming how it was taken.
+  return `Code: ${code}`;
 }
 
 function FileTile({

@@ -91,6 +91,49 @@ describe('PodPanel', () => {
     expect(screen.getByText('5 KB')).toBeTruthy();
   });
 
+  it('shows who signed, the piece count, the scanned code and a batch pickup', async () => {
+    mount([
+      {
+        ...LEG('PICKUP'),
+        signedByName: 'Bilal Khan',
+        itemCount: 3,
+        scanCode: 'TCS-20260815-0003-001',
+        scanMethod: 'SCANNED',
+        batch: { id: 'b1', size: 25 },
+      },
+      {
+        ...LEG('DELIVERY'),
+        signedByName: 'Sara Malik',
+        itemCount: 1,
+        scanCode: 'EXT-998',
+        scanMethod: 'KEYED',
+        batch: null,
+      },
+    ]);
+    expect(await screen.findByText('Signed by Bilal Khan')).toBeTruthy();
+    expect(screen.getByText('3 pieces')).toBeTruthy();
+    expect(screen.getByText('Scanned TCS-20260815-0003-001')).toBeTruthy();
+    expect(screen.getByText('Batch pickup · one signature for 25 orders')).toBeTruthy();
+
+    expect(screen.getByText('Signed by Sara Malik')).toBeTruthy();
+    expect(screen.getByText('1 piece')).toBeTruthy();
+    expect(screen.getByText('Typed in: EXT-998')).toBeTruthy();
+    // Only the batched leg says so.
+    expect(screen.getAllByText(/Batch pickup/)).toHaveLength(1);
+  });
+
+  it('says "Not scanned" and shows no batch line when nothing was recorded', async () => {
+    mount([
+      LEG('PICKUP'),
+      { ...LEG('DELIVERY'), scanCode: null, scanMethod: null, batch: { id: 'b2', size: 1 } },
+    ]);
+    await screen.findByText('Pickup');
+    expect(screen.getAllByText('Not scanned')).toHaveLength(2);
+    expect(screen.queryByText(/Batch pickup/)).toBeNull();
+    expect(screen.queryByText(/Signed by/)).toBeNull();
+    expect(screen.queryByText(/piece/)).toBeNull();
+  });
+
   it('offers no way to delete or replace a proof', async () => {
     mount([LEG('PICKUP'), LEG('DELIVERY')]);
     await screen.findByText('Pickup');

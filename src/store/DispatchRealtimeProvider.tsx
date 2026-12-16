@@ -53,6 +53,9 @@ export function DispatchRealtimeProvider({ children }: { children: ReactNode }) 
       void qc.invalidateQueries({ queryKey: MAP_PINS_KEY });
       void qc.invalidateQueries({ queryKey: MAP_DRIVERS_KEY });
       void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true });
+      // A planned route's stop statuses and progress follow its orders. Its read
+      // never calls Google (the line is saved), so refetching it here is free.
+      void qc.invalidateQueries({ queryKey: ['routes'] });
       /*
        * An order's quotes (its lock, "changed since quote", price log) follow the
        * order, but are only marked stale: the next View/Edit open refetches them.

@@ -54,7 +54,7 @@ describe('TasksProvider.changeStatus', () => {
     );
     const { result } = renderHook(() => useTasksStore(), { wrapper });
 
-    act(() => result.current.changeStatus('c1', 'EN_ROUTE_TO_PICKUP'));
+    await act(() => result.current.changeStatus('c1', 'EN_ROUTE_TO_PICKUP'));
 
     await waitFor(() => expect(qc.getQueryState(C1)?.isInvalidated).toBe(true));
     expect(change).toHaveBeenCalledWith('c1', 'EN_ROUTE_TO_PICKUP');

@@ -231,7 +231,7 @@ export function TasksPage() {
   /* ---------------------------------------------------------- Change status */
   const statusTask = byId(statusId);
   const doChangeStatus = (status: TaskStatus) => {
-    if (statusId) actions.changeStatus(statusId, status);
+    if (statusId) void actions.changeStatus(statusId, status);
     setStatusId(null);
   };
   // Offered only while the order is still Assigned: once a driver has started,

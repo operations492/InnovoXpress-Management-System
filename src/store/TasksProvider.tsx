@@ -47,7 +47,7 @@ interface TasksStore {
   unassign: (id: string) => void;
   /** Resolves with the server's per-order result; rejects only if the request itself fails. */
   unassignMany: (ids: string[]) => Promise<BulkUnassignResultDto>;
-  changeStatus: (id: string, status: TaskStatus) => void;
+  changeStatus: (id: string, status: TaskStatus) => Promise<void>;
   create: (values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
   update: (id: string, values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
   assigning: boolean;
@@ -156,7 +156,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       },
       unassign: (id) => unassignM.mutate(id),
       unassignMany: (ids) => unassignManyM.mutateAsync(ids),
-      changeStatus: (id, status) => statusM.mutate({ id, status }),
+      changeStatus: async (id, status) => {
+        await statusM.mutateAsync({ id, status });
+      },
 
       create: async (values, items) => {
         const dto = await createM.mutateAsync({ values, items });

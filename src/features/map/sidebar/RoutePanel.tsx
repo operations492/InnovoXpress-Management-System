@@ -3,7 +3,9 @@ import { Button, ConfirmDialog, Icon, StatusChip } from '@/ui';
 import { cn } from '@/lib/utils';
 import { formatInZone } from '@/domain/businessTime';
 import type { TaskStatus } from '@/domain/status';
+import { api } from '@/lib/api';
 import type { RouteDto, RouteOptimiseDto, RouteStopDto } from '@/lib/api';
+import { printDocument } from '@/lib/print';
 import { useRouteActions } from '../hooks/usePlannedRoute';
 import { routeStopState } from '../pins/pinIcon';
 
@@ -48,6 +50,14 @@ const ISSUE_LABEL: Record<RouteStopDto['issues'][number], string> = {
   unassigned: 'No longer assigned',
   'address-moved': 'Address changed since planning',
 };
+
+/** The goods are on the van (or already handed over) from PICKED_UP onwards. */
+const PICKED_UP_STATUSES: ReadonlySet<string> = new Set([
+  'PICKED_UP',
+  'EN_ROUTE_TO_DELIVERY',
+  'AT_DELIVERY',
+  'DELIVERED',
+]);
 
 export function RoutePanel({
   route,
@@ -119,6 +129,13 @@ export function RoutePanel({
     );
   };
 
+  /** Every piece label of the route, one PDF, in the route's stop order. */
+  const printLabels = () => {
+    setActionError(null);
+    const ids = route.stops.map((s) => s.consignmentId);
+    printDocument(() => api.routeLabelsPdf(ids), setActionError);
+  };
+
   const askRemove = (stop: RouteStopDto) => {
     setRemoveTarget(stop);
     setRemoveOpen(true);
@@ -145,6 +162,10 @@ export function RoutePanel({
   );
 
   const progress = route.progress ?? null;
+  const pickedUp = useMemo(
+    () => route.stops.filter((s) => PICKED_UP_STATUSES.has(s.status)).length,
+    [route.stops],
+  );
   const progressPct =
     progress && progress.total > 0 ? Math.min(100, (progress.delivered / progress.total) * 100) : 0;
 
@@ -180,6 +201,16 @@ export function RoutePanel({
           <Button variant="utility" size="sm" className="max-md:min-h-9" onClick={onOptimise} disabled={working}>
             <Icon name="refresh" size={13} />
             Re-optimise
+          </Button>
+          <Button
+            variant="utility"
+            size="sm"
+            className="max-md:min-h-9"
+            onClick={printLabels}
+            disabled={working || route.stops.length === 0}
+          >
+            <Icon name="receipt" size={13} />
+            Print labels
           </Button>
           <Button
             variant="ghost"
@@ -232,8 +263,8 @@ export function RoutePanel({
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <span className="text-[10px] tabular-nums text-muted-foreground">
-            {progress.delivered} of {progress.total} delivered
+          <span data-testid="route-progress" className="text-[10px] tabular-nums text-muted-foreground">
+            {`Picked up ${pickedUp} of ${progress.total} · Delivered ${progress.delivered} of ${progress.total}`}
           </span>
         </div>
       )}
